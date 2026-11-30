@@ -503,6 +503,9 @@ interface IngresoAcc {
   factura: number;
   "nota-credito": number;
   ajuste: number;
+  /** Centavos de TOTAL por tipo. */
+  totalFactura: number;
+  totalNC: number;
 }
 
 export async function leerInformeDiferido(
@@ -636,7 +639,11 @@ export async function leerInformeDiferido(
         factura: 0,
         "nota-credito": 0,
         ajuste: 0,
+        totalFactura: 0,
+        totalNC: 0,
       };
+      if (tipo === "factura") ing.totalFactura += Math.round(total * 100);
+      else if (tipo === "nota-credito") ing.totalNC += Math.round(total * 100);
       ing.ingreso += cuotaCent;
       ing.pendiente += Math.round(pendiente * 100);
       ing.lineas += 1;
@@ -728,6 +735,9 @@ export async function leerInformeDiferido(
       facturas: i.factura / 100,
       notasCredito: i["nota-credito"] / 100,
       ajustes: i.ajuste / 100,
+      totalFacturas: i.totalFactura / 100,
+      // En el informe las notas crédito pueden venir negativas.
+      totalNotasCredito: Math.abs(i.totalNC) / 100,
     }))
     .sort((a, b) => a.cohorte.localeCompare(b.cohorte) || a.prefijo.localeCompare(b.prefijo));
 

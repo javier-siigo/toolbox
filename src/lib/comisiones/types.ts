@@ -123,6 +123,13 @@ export interface IngresoCohorte {
   facturas: number;
   notasCredito: number;
   ajustes: number;
+  /**
+   * Suma de la columna TOTAL de las facturas y de las notas crédito (en
+   * valor absoluto) de la cohorte. Para la cohorte del mes es la facturación
+   * F93/F94 emitida en el mes.
+   */
+  totalFacturas: number;
+  totalNotasCredito: number;
 }
 
 export interface LineasExcluidas {

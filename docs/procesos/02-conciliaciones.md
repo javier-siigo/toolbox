@@ -208,7 +208,12 @@ Slug `banamex-681-mexico`. Una sola conciliación con dos fases: el **extracto**
 | Nombre | `MID(A,176,39)` | |
 | Fecha | `MID(A,29,8)` | `AAAAMMDD` |
 
-La columna J del Excel es un consecutivo tecleado (no fórmula) y no se usa. Control: la suma de los importes debe ser el total del registro final `09`; si no cuadra, la conciliación falla con el detalle. Con el TXT del 10/11/2026: 40 registros, 144,356.20 (= registro final), 38 cobrados → 38 Ventas de Contado conciliadas; los 2 rechazados no tienen venta en NetSuite.
+La columna J del Excel es un consecutivo tecleado (no fórmula) y no se usa. Control: la suma de los importes debe ser el total del registro final `09`; si no cuadra, la conciliación falla con el detalle. El registro `09` es obligatorio (sin él el TXT quedó cortado). Un TXT con el mismo contenido que otro de la misma corrida se omite (no duplica llaves `PEDIDO`) y un día sin cobros (solo encabezado y `09` en cero) no es error.
+
+**Robustez (30/11/2026).**
+- El bucket `conciliaciones-uploads` solo admite los MIME de `ACCEPTED_MIME_PREFIXES`; un `.txt` llega del navegador como `text/plain` y Storage lo rechaza (415). La página sube todo lo que no esté en esa lista como `application/octet-stream` (`contentTypeSubida`).
+- Si la red corta una subida sin respuesta HTTP ("Failed to fetch"), la página la reintenta 3 veces con URL firmada nueva y, si sigue, dice que la red o una extensión bloquea la subida. La consulta del resultado tolera ~1 minuto sin red. El `POST` de conciliar no se reintenta (lanzaría una segunda corrida).
+- En n8n, *Upload Excel*, *Upload state* y *Upload error* reintentan 3 veces y un fallo de *Upload Excel* va a *Upload error*, así la página recibe el error en vez de esperar 15 minutos. Con el TXT del 10/11/2026: 40 registros, 144,356.20 (= registro final), 38 cobrados → 38 Ventas de Contado conciliadas; los 2 rechazados no tienen venta en NetSuite.
 
 ### Inbursa 103 (México · cruce por 2 llaves)
 

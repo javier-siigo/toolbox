@@ -32,7 +32,7 @@ La pestaña **Cierre del mes** tiene 4 pasos (con barra de progreso). Por defect
 | Paso | Qué se captura | Acción / tabla |
 |---|---|---|
 | 1. Comisiones causadas | Valor por concepto del período (Comisiones ventas, Incentivos, Bonificaciones, Ventas cruce…). Permite crear, renombrar, activar/desactivar conceptos y asignar su cuenta contable | `guardarValores` → `comisiones.periodo_valores`; `crearConcepto`/`actualizarConcepto` → `comisiones.conceptos` |
-| 2. Facturación del mes | Facturas y notas crédito de **F93** y **F94** del período (los valores se toman de NetSuite y se digitan) | `guardarBase` → `comisiones.bases` |
+| 2. Facturación del mes | Facturas y notas crédito de **F93** y **F94** del período. **Se llenan solas al cargar el informe** (suma de `TOTAL` de las facturas y notas crédito con `FECHAFACTURA` del mes); se pueden corregir a mano | `guardarBase` → `comisiones.bases` |
 | 3. Informe diferido | Se arrastra/selecciona el `.xlsx` del mes. Se lee en el navegador con barra de progreso | Worker `informe-diferido.worker.ts` |
 | 4. Revisión y asientos | Resumen por cohorte, controles, asientos, tabla de documentos. Botones **Guardar cierre** y **Exportar Excel** | `guardarCierre` (RPC) · `construirExcel` |
 
@@ -69,7 +69,7 @@ Para cada cohorte (meses con comisiones hasta el período, más la del mes) y ca
 1. **Gasto registrado**: si existe un valor contabilizado a mano para (cohorte, mes, concepto) en `comisiones.gasto_registrado`, ese es el gasto.
 2. **Fórmula**: `comisión × (ingreso del mes ÷ facturación neta de la cohorte)`.
 3. **Tope**: nunca se lleva al gasto más de lo causado (también para conceptos negativos, p. ej. reversiones de incentivos). El mes en que se alcanza el tope se reconoce **solo el saldo**.
-4. **Cierre por ingreso terminado**: si el informe muestra que las facturas de la cohorte ya no tienen ingreso por diferir (pendiente ≤ **$1.000**, `UMBRAL_PENDIENTE`) y aún queda comisión diferida, el saldo se amortiza ese mes como **ajuste de cierre**.
+4. **Cierre por ingreso terminado**: si el informe muestra que las facturas de la cohorte ya no tienen ingreso por diferir (pendiente ≤ **$1.000**, `UMBRAL_PENDIENTE`) y aún queda comisión diferida, el saldo se amortiza ese mes como **ajuste de cierre**. Una cohorte anterior que **ya no aparece en el informe** se trata igual (`cohortesTerminadas`); al guardar el cierre se registra con ingreso 0 y pendiente 0 para que los meses siguientes lo respeten (caso junio 2025 en octubre 2026).
 
 El acumulado previo de cada cohorte se reconstruye recorriendo los meses anteriores con las mismas reglas.
 
@@ -80,6 +80,8 @@ Cohortes totalmente amortizadas y sin movimiento no aparecen. Una cohorte sin co
 `sin-base`, `sin-comisiones`, `sin-ingreso`, `tope`, `cierre`, `registrado`, `ingreso-negativo`, `difiere-registro` (el ingreso del informe difiere del ya registrado en ≥ $1).
 
 ## Asientos generados
+
+En la pestaña **Asientos** se ven en tres bloques: el diferimiento de la cohorte del mes, una **matriz de amortización** (una fila por asiento de cohorte anterior o ajuste de cierre, una columna por cuenta de gasto y el crédito a 17109501, cada fila con su botón Copiar) y un **resumen por cuenta** para cruzar con el mayor.
 
 Cuenta del diferido: **17109501 – Comisiones de ventas diferidas**. Cuentas de gasto: las de cada concepto.
 
@@ -144,7 +146,7 @@ Todas tienen **RLS** con dos políticas: `<tabla>_ver` (SELECT con `private.tien
 
 ### Histórico
 
-La migración `20261016150100_comisiones_historico.sql` carga 2025 y 2026 hasta **agosto 2026** (de **septiembre en adelante se cierra en el portal**). Reproduce el Excel con diferencias de centavos por redondeo por línea y documenta los casos donde lo contabilizado difiere de la fórmula:
+La migración `20261016150100_comisiones_historico.sql` carga 2025 y 2026 hasta **agosto 2026**, y `20261127120000_comisiones_historico_septiembre.sql` agrega **septiembre 2026** (no se cerró en el portal). De **octubre 2026 en adelante se cierra en el portal**. Contra el Excel de octubre el portal da 2.218.087.242,42 (Excel 2.218.087.242,47). Reproduce el Excel con diferencias de centavos por redondeo por línea y documenta los casos donde lo contabilizado difiere de la fórmula:
 
 - Cohorte abril 2025 en marzo 2026: se registró a mano 29.327.040,95 → cargado como gasto registrado.
 - Cohorte abril 2025 en abril 2026: sus facturas terminaron de reconocer ingreso (residuo de $5,30) y contabilidad llevó todo el saldo (116.287.390,85) → el portal aplica el cierre de cohorte.
@@ -165,7 +167,7 @@ La migración `20261016150100_comisiones_historico.sql` carga 2025 y 2026 hasta 
 ## Hallazgos
 
 1. **No hay interfaz para `comisiones.gasto_registrado`**: los ajustes manuales se cargan por SQL/migración.
-2. Los valores de comisiones y la facturación F93/F94 se **digitan a mano**; no hay integración con NetSuite.
+2. Los valores de comisiones se **digitan a mano**; la facturación F93/F94 sale del informe diferido (no hay integración con NetSuite).
 3. El informe se relee cada vez (no se guarda el detalle); si cambia el archivo, el resultado cambia.
 4. `eliminarCierre` no es atómico (borra cierre y luego reconocimientos).
 5. La página no valida rol en servidor; la seguridad depende de RLS.

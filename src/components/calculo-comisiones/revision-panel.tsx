@@ -23,7 +23,13 @@ import {
   type CierreCalculo,
   type CohorteCalculo,
 } from "@/lib/comisiones/calculo";
-import type { Asiento, Control, EstadoControl } from "@/lib/comisiones/types";
+import {
+  CUENTA_DIFERIDA,
+  NOMBRE_CUENTA_DIFERIDA,
+  type Asiento,
+  type Control,
+  type EstadoControl,
+} from "@/lib/comisiones/types";
 import { cn } from "@/lib/utils";
 
 import { formatCentavos, formatFraction, formatImporte } from "./format";
@@ -85,23 +91,7 @@ export function RevisionPanel({
           </PorAnio>
         </TabsContent>
         <TabsContent value="asientos">
-          <PorAnio
-            anios={anios}
-            anio={anio}
-            onAnio={onAnio}
-            contar={(a) => cierre.asientos.filter((x) => anioDe(x.cohorte) === a).length}
-          >
-            {(a) => (
-              <AsientosLista
-                asientos={
-                  anios.length > 1
-                    ? cierre.asientos.filter((x) => anioDe(x.cohorte) === a)
-                    : cierre.asientos
-                }
-                anio={anios.length > 1 ? a : null}
-              />
-            )}
-          </PorAnio>
+          <AsientosLista asientos={cierre.asientos} periodo={cierre.periodo} />
         </TabsContent>
         <TabsContent value="controles">
           <ControlesList controles={controles} />
@@ -539,67 +529,267 @@ function Num({
 // ---------------------------------------------------------------------------
 // Asientos
 
-function AsientosLista({ asientos, anio }: { asientos: Asiento[]; anio: string | null }) {
+/** Cuenta de gasto como columna de la matriz de asientos. */
+interface ColCuenta {
+  key: string;
+  cuenta: string;
+  nombre: string;
+}
+
+const claveCuenta = (l: { cuenta: string; nombre: string }) => `${l.cuenta}|${l.nombre}`;
+
+/** Movimiento de una cuenta en el asiento con signo: débito +, crédito −. */
+function movimiento(a: Asiento, key: string): number {
+  return a.lineas
+    .filter((l) => claveCuenta(l) === key)
+    .reduce((s, l) => s + l.debito - l.credito, 0);
+}
+
+/** Importe con signo; vacío si es cero. Negativo = reversa (va al lado contrario). */
+const celda = (centavos: number) => (centavos === 0 ? "" : formatImporte(centavos));
+
+/**
+ * Asientos del mes en bloques que se leen de arriba abajo:
+ * 1. Diferimiento de la cohorte del mes (lo que entra a 17109501).
+ * 2. Amortización: una fila por asiento de cohorte anterior; cada columna es
+ *    una cuenta de gasto (débito) y la última el crédito a 17109501.
+ * 3. Resumen por cuenta: el movimiento total del mes para cruzar con el mayor.
+ */
+function AsientosLista({ asientos, periodo }: { asientos: Asiento[]; periodo: string }) {
+  const diferimiento = asientos.filter((a) => a.tipo === "diferimiento");
+  const gasto = asientos
+    .filter((a) => a.tipo !== "diferimiento")
+    .sort((a, b) => a.cohorte.localeCompare(b.cohorte) || a.tipo.localeCompare(b.tipo));
+  const descuadrados = asientos.filter((a) => {
+    const t = totalesAsiento(a);
+    return t.debito !== t.credito;
+  });
+
+  const cols: ColCuenta[] = [];
+  for (const a of gasto) {
+    for (const l of a.lineas) {
+      if (l.cuenta === CUENTA_DIFERIDA) continue;
+      const key = claveCuenta(l);
+      if (!cols.some((c) => c.key === key)) cols.push({ key, cuenta: l.cuenta, nombre: l.nombre });
+    }
+  }
+  cols.sort((a, b) => a.cuenta.localeCompare(b.cuenta));
+  const claveDiferida = `${CUENTA_DIFERIDA}|${NOMBRE_CUENTA_DIFERIDA}`;
+  const totalGasto = (a: Asiento) => -movimiento(a, claveDiferida);
+
+  // Resumen por cuenta de todos los asientos.
+  const resumen = new Map<string, { cuenta: string; nombre: string; debito: number; credito: number }>();
+  for (const a of asientos) {
+    for (const l of a.lineas) {
+      const key = claveCuenta(l);
+      const r = resumen.get(key) ?? { cuenta: l.cuenta, nombre: l.nombre, debito: 0, credito: 0 };
+      r.debito += l.debito;
+      r.credito += l.credito;
+      resumen.set(key, r);
+    }
+  }
+  const filasResumen = [...resumen.values()]
+    .map((r) => ({ ...r, neto: r.debito - r.credito }))
+    .sort((a, b) => a.cuenta.localeCompare(b.cuenta));
+
+  if (asientos.length === 0) {
+    return <p className="text-sm text-muted-foreground">No hay asientos para este mes.</p>;
+  }
+
+  let n = 0;
+  const numero = () => {
+    n += 1;
+    return n;
+  };
+
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-xs text-muted-foreground">
-        Diferimiento de la cohorte del mes, amortización de cada cohorte anterior y, si
-        aplica, ajuste por cierre de cohorte, contra la cuenta 17109501. Todos cuadran
-        débito = crédito. "Copiar" deja las líneas listas para pegar (cuenta, nombre,
-        débito, crédito).
-      </p>
-      {asientos.length === 0 && (
-        <p className="text-sm text-muted-foreground">
-          {anio ? `No hay asientos de cohortes ${anio} este mes.` : "No hay asientos para este mes."}
+    <div className="flex flex-col gap-6">
+      {descuadrados.length > 0 ? (
+        <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
+          <XCircle className="size-4 shrink-0" />
+          {descuadrados.length === 1 ? "1 asiento no cuadra" : `${descuadrados.length} asientos no cuadran`}:{" "}
+          {descuadrados.map((a) => a.descripcion).join(", ")}.
+        </p>
+      ) : (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          {asientos.length} asientos, todos con débito = crédito. &quot;Copiar&quot; deja las líneas
+          listas para pegar en NetSuite (cuenta, nombre, débito, crédito).
         </p>
       )}
-      <div className="grid gap-4 xl:grid-cols-2">
-        {asientos.map((a) => {
-          const t = totalesAsiento(a);
-          return (
-            <div key={a.id} className="overflow-x-auto rounded-md border border-border">
-              <table className="w-full min-w-[520px] text-xs">
-                <caption className="border-b border-border bg-muted/40 px-3 py-1 text-left text-xs font-medium">
-                  <span className="flex items-center justify-between gap-2">
-                    {a.descripcion}
-                    <CopiarAsiento asiento={a} />
-                  </span>
-                </caption>
-                <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                  <tr className="border-b border-border">
-                    <th className="px-3 py-1.5 text-left font-semibold">Cuenta</th>
-                    <th className="px-3 py-1.5 text-left font-semibold">Nombre</th>
-                    <th className="px-3 py-1.5 text-right font-semibold">Débito</th>
-                    <th className="px-3 py-1.5 text-right font-semibold">Crédito</th>
+
+      {diferimiento.map((a) => (
+        <section key={a.id} className="flex flex-col gap-2">
+          <EncabezadoBloque
+            titulo={`${numero()}. Diferimiento de la cohorte del mes`}
+            detalle={`Lo que no se reconoce en ${periodoLabel(periodo).toLowerCase()} sale del gasto y queda en ${CUENTA_DIFERIDA}.`}
+            accion={<CopiarAsiento asiento={a} />}
+          />
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full min-w-[520px] text-sm">
+              <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2 text-left font-semibold">Cuenta</th>
+                  <th className="px-3 py-2 text-left font-semibold">Nombre</th>
+                  <th className="px-3 py-2 text-right font-semibold">Débito</th>
+                  <th className="px-3 py-2 text-right font-semibold">Crédito</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border font-mono tabular-nums">
+                {a.lineas.map((l, i) => (
+                  <tr key={`${l.cuenta}-${i}`}>
+                    <td className="px-3 py-1.5">{l.cuenta || "—"}</td>
+                    <td className="px-3 py-1.5 font-sans">{l.nombre}</td>
+                    <td className="px-3 py-1.5 text-right">{celda(l.debito)}</td>
+                    <td className="px-3 py-1.5 text-right">{celda(l.credito)}</td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-border font-mono tabular-nums">
-                  {a.lineas.map((l, i) => (
-                    <tr key={`${l.cuenta}-${i}`}>
-                      <td className="px-3 py-1.5">{l.cuenta || "—"}</td>
-                      <td className="px-3 py-1.5 font-sans">{l.nombre}</td>
-                      <td className="px-3 py-1.5 text-right">{l.debito ? formatCentavos(l.debito) : ""}</td>
-                      <td className="px-3 py-1.5 text-right">{l.credito ? formatCentavos(l.credito) : ""}</td>
-                    </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ))}
+
+      {gasto.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <EncabezadoBloque
+            titulo={`${numero()}. Amortización de cohortes anteriores`}
+            detalle={`Un asiento por fila: cada cuenta de gasto va al débito y el total sale de ${CUENTA_DIFERIDA} (crédito). Un valor negativo es una reversa y va al lado contrario.`}
+          />
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full min-w-[760px] text-sm">
+              <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th
+                    rowSpan={2}
+                    className="sticky left-0 z-10 bg-muted px-3 py-2 text-left align-bottom font-semibold"
+                  >
+                    Cohorte
+                  </th>
+                  <th
+                    colSpan={cols.length}
+                    scope="colgroup"
+                    className={cn("px-3 py-1.5 text-left font-semibold", DIVISOR, TONO_GRUPO.gasto.th)}
+                  >
+                    Débito a gasto
+                  </th>
+                  <th rowSpan={2} className={cn("px-3 py-2 text-right align-bottom font-semibold", DIVISOR)}>
+                    Crédito {CUENTA_DIFERIDA}
+                  </th>
+                  <th rowSpan={2} className="px-2 py-2">
+                    <span className="sr-only">Copiar</span>
+                  </th>
+                </tr>
+                <tr>
+                  {cols.map((c, i) => (
+                    <th
+                      key={c.key}
+                      className={cn("px-3 py-2 text-right font-semibold normal-case tracking-normal", i === 0 && DIVISOR)}
+                    >
+                      <span className="block font-mono text-[11px]">{c.cuenta || "Sin cuenta"}</span>
+                      <span className="block text-[11px] font-normal">{c.nombre}</span>
+                    </th>
                   ))}
-                </tbody>
-                <tfoot className="border-t border-border font-mono font-semibold tabular-nums">
-                  <tr>
-                    <td colSpan={2} className="px-3 py-1.5 font-sans">
-                      Total
-                      {t.debito !== t.credito && (
-                        <span className="ml-2 text-destructive">No cuadra</span>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border font-mono tabular-nums">
+                {gasto.map((a) => (
+                  <tr key={a.id} className="group/fila hover:bg-muted/40">
+                    <td className="sticky left-0 z-10 whitespace-nowrap bg-card px-3 py-1.5 font-sans group-hover/fila:bg-muted">
+                      <span className="font-medium">{periodoCorto(a.cohorte)}</span>
+                      {a.tipo === "ajuste-cierre" && (
+                        <span className="ml-2 rounded-sm bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                          Ajuste de cierre
+                        </span>
                       )}
                     </td>
-                    <td className="px-3 py-1.5 text-right">{formatCentavos(t.debito)}</td>
-                    <td className="px-3 py-1.5 text-right">{formatCentavos(t.credito)}</td>
+                    {cols.map((c, i) => (
+                      <td key={c.key} className={cn("px-3 py-1.5 text-right", i === 0 && DIVISOR)}>
+                        {celda(movimiento(a, c.key))}
+                      </td>
+                    ))}
+                    <td className={cn("px-3 py-1.5 text-right font-semibold", DIVISOR)}>
+                      {celda(totalGasto(a))}
+                    </td>
+                    <td className="px-1 py-0.5 text-right">
+                      <CopiarAsiento asiento={a} compacto />
+                    </td>
                   </tr>
-                </tfoot>
-              </table>
-            </div>
-          );
-        })}
+                ))}
+              </tbody>
+              <tfoot className="border-t border-border bg-muted/30 font-mono font-semibold tabular-nums">
+                <tr>
+                  <td className="sticky left-0 z-10 bg-muted px-3 py-2 font-sans text-xs uppercase tracking-wide text-muted-foreground">
+                    Total
+                  </td>
+                  {cols.map((c, i) => (
+                    <td key={c.key} className={cn("px-3 py-2 text-right", i === 0 && DIVISOR)}>
+                      {celda(gasto.reduce((s, a) => s + movimiento(a, c.key), 0))}
+                    </td>
+                  ))}
+                  <td className={cn("px-3 py-2 text-right", DIVISOR)}>
+                    {celda(gasto.reduce((s, a) => s + totalGasto(a), 0))}
+                  </td>
+                  <td />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      )}
+
+      <section className="flex flex-col gap-2">
+        <EncabezadoBloque
+          titulo={`${numero()}. Resumen por cuenta`}
+          detalle="Movimiento total del mes sumando todos los asientos, para cruzar con el mayor."
+        />
+        <div className="overflow-x-auto rounded-md border border-border">
+          <table className="w-full min-w-[560px] text-sm">
+            <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
+              <tr>
+                <th className="px-3 py-2 text-left font-semibold">Cuenta</th>
+                <th className="px-3 py-2 text-left font-semibold">Nombre</th>
+                <th className="px-3 py-2 text-right font-semibold">Débito</th>
+                <th className="px-3 py-2 text-right font-semibold">Crédito</th>
+                <th className="px-3 py-2 text-right font-semibold">Neto</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border font-mono tabular-nums">
+              {filasResumen.map((r) => (
+                <tr key={`${r.cuenta}|${r.nombre}`}>
+                  <td className="px-3 py-1.5">{r.cuenta || "—"}</td>
+                  <td className="px-3 py-1.5 font-sans">{r.nombre}</td>
+                  <td className="px-3 py-1.5 text-right">{celda(r.debito)}</td>
+                  <td className="px-3 py-1.5 text-right">{celda(r.credito)}</td>
+                  <td className="px-3 py-1.5 text-right font-medium">
+                    {r.neto === 0 ? "0,00" : `${formatImporte(Math.abs(r.neto))} ${r.neto > 0 ? "D" : "C"}`}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function EncabezadoBloque({
+  titulo,
+  detalle,
+  accion,
+}: {
+  titulo: string;
+  detalle: string;
+  accion?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-end justify-between gap-3">
+      <div className="flex flex-col gap-0.5">
+        <h4 className="text-sm font-semibold">{titulo}</h4>
+        <p className="text-xs text-muted-foreground">{detalle}</p>
       </div>
+      {accion}
     </div>
   );
 }
@@ -672,7 +862,7 @@ function ControlIcon({ estado }: { estado: EstadoControl }) {
 /** Importe para pegar en NetSuite o Excel: sin miles, coma decimal. */
 const paraPegar = (centavos: number) => (centavos / 100).toFixed(2).replace(".", ",");
 
-function CopiarAsiento({ asiento }: { asiento: Asiento }) {
+function CopiarAsiento({ asiento, compacto }: { asiento: Asiento; compacto?: boolean }) {
   const [copiado, setCopiado] = useState(false);
   const copiar = async () => {
     const filas = asiento.lineas.map((l) =>
@@ -695,7 +885,7 @@ function CopiarAsiento({ asiento }: { asiento: Asiento }) {
       aria-label={`Copiar líneas de ${asiento.descripcion}`}
     >
       {copiado ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-      {copiado ? "Copiado" : "Copiar"}
+      {compacto ? null : copiado ? "Copiado" : "Copiar"}
     </Button>
   );
 }

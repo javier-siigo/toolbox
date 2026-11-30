@@ -22,12 +22,14 @@ import {
   aCentavos,
   aPesos,
   calcularCierre,
+  cohortesTerminadas,
   periodoLabel,
   shiftPeriodo,
   type DatosComisiones,
 } from "@/lib/comisiones/calculo";
 import { construirControles } from "@/lib/comisiones/controles";
 import {
+  PREFIJOS_COMISION,
   type BasePeriodo,
   type CierreGuardado,
   type Concepto,
@@ -182,6 +184,44 @@ export function CalculoComisionesPageClient({
     }
   }, [archivo, periodo, periodoMax]);
 
+  // Facturación F93/F94 del mes: sale del informe (columna TOTAL de las
+  // facturas y notas crédito cuya FECHAFACTURA es del mes) y se guarda sola.
+  const facturacionInforme = useMemo<BasePeriodo[] | null>(() => {
+    if (!archivo || archivo.periodoDetectado !== periodo) return null;
+    const out = PREFIJOS_COMISION.map((prefijo) => {
+      const i = archivo.ingresos.find((x) => x.cohorte === periodo && x.prefijo === prefijo);
+      return {
+        periodo,
+        prefijo,
+        facturas: i?.totalFacturas ?? 0,
+        notasCredito: i?.totalNotasCredito ?? 0,
+      };
+    });
+    return out.some((b) => b.facturas !== 0) ? out : null;
+  }, [archivo, periodo]);
+
+  const baseAplicadaRef = useRef<object | null>(null);
+  useEffect(() => {
+    if (!facturacionInforme || soloLectura || baseAplicadaRef.current === facturacionInforme) return;
+    baseAplicadaRef.current = facturacionInforme;
+    const actual = baseDe(bases, periodo);
+    const cambian = facturacionInforme.filter(
+      (b) =>
+        aCentavos(b.facturas) !== aCentavos(actual[b.prefijo].facturas) ||
+        aCentavos(b.notasCredito) !== aCentavos(actual[b.prefijo].notasCredito),
+    );
+    if (cambian.length === 0) return;
+    setBases((bs) => [
+      ...bs.filter((b) => !(b.periodo === periodo && cambian.some((c) => c.prefijo === b.prefijo))),
+      ...cambian,
+    ]);
+    void Promise.all(cambian.map((b) => guardarBase(b))).then((rs) => {
+      const fallo = rs.find((r) => !r.ok);
+      if (fallo && !fallo.ok) toast.error(fallo.error);
+      else toast.success(`Facturación F93/F94 de ${periodoLabel(periodo)} tomada del informe diferido`);
+    });
+  }, [facturacionInforme, soloLectura, bases, periodo]);
+
   const datos = useMemo<DatosComisiones>(
     () => ({ conceptos, valores, bases, reconocimientos, registrados }),
     [conceptos, valores, bases, reconocimientos, registrados],
@@ -324,6 +364,11 @@ export function CalculoComisionesPageClient({
         ingreso: i.ingreso,
         pendienteIngreso: i.pendiente,
       }));
+    // Cohortes que ya no vienen en el informe: se guardan terminadas (ingreso
+    // 0, nada por diferir) para que los meses siguientes respeten el cierre.
+    for (const cohorte of cohortesTerminadas(datos, { periodo, ingresosArchivo: archivo.ingresos })) {
+      recon.push({ cohorte, prefijo: "F94", ingreso: 0, pendienteIngreso: 0 });
+    }
     const res = await guardarCierre({
       periodo,
       archivoNombre: archivo.archivoNombre,
@@ -564,7 +609,13 @@ export function CalculoComisionesPageClient({
                 estado={listo.facturacion ? "listo" : "falta"}
                 siguiente={faltante === "facturacion"}
                 valor={netoMes !== 0 ? formatPesos(netoMes) : undefined}
-                detalle={netoMes !== 0 ? "Neto: facturas menos notas crédito" : `Lo facturado en ${mes}, según NetSuite`}
+                detalle={
+                  netoMes !== 0
+                    ? facturacionInforme
+                      ? "Neto, tomado del informe diferido"
+                      : "Neto: facturas menos notas crédito"
+                    : `Se llena al cargar el informe de ${mes}`
+                }
                 accion={listo.facturacion ? "Ver o editar" : "Ingresar"}
                 abierto={abierto === "facturacion"}
                 onToggle={() => toggleDato("facturacion")}
@@ -659,7 +710,20 @@ export function CalculoComisionesPageClient({
                           mes va al gasto cada mes.
                         </>
                       }
-                      donde={<>En NetSuite: las facturas y notas crédito F93 y F94 emitidas en el mes.</>}
+                      donde={
+                        facturacionInforme ? (
+                          <>
+                            Tomado del informe diferido: suma de la columna TOTAL de las facturas y
+                            notas crédito F93/F94 con fecha de {mes}. Puedes corregirlo si NetSuite
+                            dice otra cosa.
+                          </>
+                        ) : (
+                          <>
+                            Se llena solo al cargar el informe diferido del mes. Sin informe, tómalo
+                            de NetSuite: facturas y notas crédito F93 y F94 emitidas en el mes.
+                          </>
+                        )
+                      }
                     />
                     <fieldset disabled={soloLectura} className="contents">
                       <BasePanel base={baseMes} onChange={(p, c, v) => void onBase(p, c, v)} />

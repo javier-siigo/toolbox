@@ -30,6 +30,7 @@ import {
   type ArchivoTxtConError,
 } from "@/lib/conciliaciones/particularidades";
 import {
+  ACCEPTED_MIME_PREFIXES,
   MAX_FILE_SIZE_BYTES,
   PREVIO_INVALID_TYPE_MESSAGE,
   isXlsxFilename,
@@ -94,6 +95,29 @@ function esperar(ms: number, signal: AbortSignal): Promise<void> {
     if (signal.aborted) abortar();
     else signal.addEventListener("abort", abortar, { once: true });
   });
+}
+
+/**
+ * Tipo con el que se sube al bucket. Solo admite los de `ACCEPTED_MIME_PREFIXES`: un `.txt`
+ * de domiciliación llega como `text/plain` y Storage lo rechaza (415), así que todo lo demás
+ * se sube como binario.
+ */
+function contentTypeSubida(file: File): string {
+  return (ACCEPTED_MIME_PREFIXES as readonly string[]).includes(file.type)
+    ? file.type
+    : "application/octet-stream";
+}
+
+/** `fetch` lanza TypeError ("Failed to fetch") cuando la red corta la petición, sin respuesta HTTP. */
+function esErrorDeRed(err: unknown): boolean {
+  return err instanceof TypeError;
+}
+
+const MENSAJE_RED =
+  "Se perdió la conexión con el portal. Revisa tu internet e intenta de nuevo.";
+
+function mensajeSubidaBloqueada(nombre: string): string {
+  return `No se pudo subir "${nombre}": la conexión se cortó antes de llegar al almacenamiento (se intentó 3 veces). Si se repite, tu red (VPN, proxy o antivirus de la empresa) o una extensión del navegador puede estar bloqueando la subida: prueba en otra red o en otro navegador.`;
 }
 
 function asErrorCode(value: string | undefined): ErrorCode {
@@ -314,7 +338,11 @@ export function ConciliacionesPageClient({
         toast.success(`Paso 1 listo: ${etiqueta} unificados y cargados como extracto`);
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
-        failTxt((err as Error).message || "No se pudo contactar el servicio de conversión.");
+        failTxt(
+          esErrorDeRed(err)
+            ? MENSAJE_RED
+            : (err as Error).message || "No se pudo contactar el servicio de conversión.",
+        );
       } finally {
         if (txtAbortRef.current === controller) txtAbortRef.current = null;
       }
@@ -369,10 +397,31 @@ export function ConciliacionesPageClient({
     if (txtConversion.excel) handleSelectPrincipal(txtConversion.excel);
   }, [txtConversion.excel, handleSelectPrincipal]);
 
+  /**
+   * Sube un archivo. Si la red corta la petición (sin respuesta HTTP) reintenta hasta 3 veces,
+   * cada vez con una URL firmada nueva; los errores HTTP no se reintentan.
+   */
   async function uploadOne(
     args: UploadArgs,
     signal: AbortSignal,
   ): Promise<UploadResult> {
+    const INTENTOS = 3;
+    for (let intento = 1; ; intento++) {
+      try {
+        return await uploadOneIntento(args, signal);
+      } catch (err) {
+        if (!esErrorDeRed(err)) throw err;
+        if (intento >= INTENTOS) throw new Error(mensajeSubidaBloqueada(args.file.name));
+        await esperar(2_000 * intento, signal);
+      }
+    }
+  }
+
+  async function uploadOneIntento(
+    args: UploadArgs,
+    signal: AbortSignal,
+  ): Promise<UploadResult> {
+    const contentType = contentTypeSubida(args.file);
     const presignRes = await fetch("/api/conciliaciones/upload-url", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -380,7 +429,7 @@ export function ConciliacionesPageClient({
         pais,
         kind: args.kind,
         filename: args.file.name,
-        contentType: args.file.type || "application/octet-stream",
+        contentType,
         size: args.file.size,
       }),
       signal,
@@ -398,9 +447,7 @@ export function ConciliacionesPageClient({
 
     const uploadRes = await fetch(url, {
       method: "PUT",
-      headers: {
-        "Content-Type": args.file.type || "application/octet-stream",
-      },
+      headers: { "Content-Type": contentType },
       body: args.file,
       signal,
     });
@@ -410,7 +457,9 @@ export function ConciliacionesPageClient({
         uploadRes.status === 401 || uploadRes.status === 403
           ? "upload_unauthorized"
           : "upload_failed";
-      throw new Error(ERROR_MESSAGES[code]);
+      const detalle = (await uploadRes.json().catch(() => null)) as { message?: string } | null;
+      console.error("[conciliaciones] storage upload", uploadRes.status, detalle?.message);
+      throw new Error(`${args.file.name}: ${ERROR_MESSAGES[code]}`);
     }
 
     return { path };
@@ -475,6 +524,8 @@ export function ConciliacionesPageClient({
 
         setCurrentRun({ ...baseRun, status: "processing" });
 
+        // Sin reintento: si la red cortó después de que n8n recibió los archivos, repetir
+        // lanzaría una segunda conciliación del mismo extracto.
         let conciliarRes = await fetch("/api/conciliaciones/conciliar", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -496,6 +547,9 @@ export function ConciliacionesPageClient({
         if (conciliarRes.status === 202) {
           const { jobId } = (await conciliarRes.json()) as { jobId: string };
           const limite = Date.now() + POLL_TIMEOUT_MS;
+          // Un corte de red momentáneo (wifi, VPN) no tumba la conciliación: n8n sigue
+          // trabajando y la consulta se repite. Solo falla si la red no vuelve en ~1 minuto.
+          let fallosDeRed = 0;
           do {
             if (Date.now() > limite) {
               // Si n8n se cae (p. ej. sin memoria con extractos muy grandes) no deja estado:
@@ -506,10 +560,15 @@ export function ConciliacionesPageClient({
               return;
             }
             await esperar(POLL_INTERVAL_MS, signal);
-            conciliarRes = await fetch(
-              `/api/conciliaciones/conciliar?pais=${encodeURIComponent(pais)}&job=${jobId}`,
-              { cache: "no-store", signal },
-            );
+            try {
+              conciliarRes = await fetch(
+                `/api/conciliaciones/conciliar?pais=${encodeURIComponent(pais)}&job=${jobId}`,
+                { cache: "no-store", signal },
+              );
+              fallosDeRed = 0;
+            } catch (err) {
+              if (!esErrorDeRed(err) || ++fallosDeRed >= 15) throw err;
+            }
           } while (conciliarRes.status === 202);
         }
 
@@ -577,7 +636,11 @@ export function ConciliacionesPageClient({
           setCurrentRun(null);
           return;
         }
-        fail((err as Error).message || "No se pudo contactar el servicio.");
+        fail(
+          esErrorDeRed(err)
+            ? MENSAJE_RED
+            : (err as Error).message || "No se pudo contactar el servicio.",
+        );
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
       }

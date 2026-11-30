@@ -360,6 +360,21 @@ export interface OpcionesCierre {
   ingresosArchivo: IngresoCohorte[] | null;
 }
 
+/**
+ * Cohortes anteriores al periodo, con comisiones, que no traen ninguna línea
+ * en el informe cargado. Al guardar el cierre se registran con ingreso 0 y
+ * pendiente 0 para que los meses siguientes vean el cierre.
+ */
+export function cohortesTerminadas(datos: DatosComisiones, opts: OpcionesCierre): string[] {
+  if (!opts.ingresosArchivo) return [];
+  const enInforme = new Set(opts.ingresosArchivo.map((i) => i.cohorte));
+  const out = new Set<string>();
+  for (const v of datos.valores) {
+    if (v.periodo < opts.periodo && v.valor !== 0 && !enInforme.has(v.periodo)) out.add(v.periodo);
+  }
+  return [...out].sort();
+}
+
 export function calcularCierre(datos: DatosComisiones, opts: OpcionesCierre): CierreCalculo {
   const idx = indexar(datos);
   const { periodo } = opts;
@@ -376,6 +391,12 @@ export function calcularCierre(datos: DatosComisiones, opts: OpcionesCierre): Ci
       r.porPrefijo[i.prefijo] += aCentavos(i.ingreso);
       r.pendiente = (r.pendiente ?? 0) + aCentavos(i.pendiente);
       ingresoMes.set(i.cohorte, r);
+    }
+    // Una cohorte anterior que ya no aparece en el informe no tiene ingreso
+    // por diferir: sus facturas terminaron. Se cierra como las que quedan con
+    // residuo (así lo hace contabilidad, p. ej. junio 2025 en octubre 2026).
+    for (const cohorte of cohortesTerminadas(datos, opts)) {
+      ingresoMes.set(cohorte, { porPrefijo: ceroPrefijos(), pendiente: 0, fuente: "informe" });
     }
   } else {
     for (const [k, v] of idx.ingresos) {
