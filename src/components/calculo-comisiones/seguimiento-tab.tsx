@@ -35,6 +35,7 @@ import { cn } from "@/lib/utils";
 
 import { formatFraction, formatImporte, formatPesos, formatShortDateTime } from "./format";
 import { GrupoTitulo } from "./grupo";
+import { SeguimientoResumen } from "./seguimiento-resumen";
 
 const NOTA_COLOR = {
   registrado: "bg-amber-500",
@@ -58,6 +59,7 @@ interface SeguimientoTabProps {
 
 export function SeguimientoTab({ datos, cierres, onAbrir, onEliminar }: SeguimientoTabProps) {
   const [confirmar, setConfirmar] = useState<string | null>(null);
+  const [modo, setModo] = useState<"resumen" | "matriz">("resumen");
   const seg = useMemo(() => calcularSeguimiento(datos), [datos]);
 
   if (seg.filas.length === 0 && cierres.length === 0) {
@@ -72,7 +74,15 @@ export function SeguimientoTab({ datos, cierres, onAbrir, onEliminar }: Seguimie
 
   return (
     <div className="flex flex-col gap-4">
-      <MatrizSeguimiento seg={seg} />
+      <div className="flex justify-end">
+        <Tabs value={modo} onValueChange={(v) => setModo(v as "resumen" | "matriz")}>
+          <TabsList>
+            <TabsTrigger value="resumen">Resumen</TabsTrigger>
+            <TabsTrigger value="matriz">Matriz detallada</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
+      {modo === "resumen" ? <SeguimientoResumen seg={seg} /> : <MatrizSeguimiento seg={seg} />}
 
       <Card>
         <CardHeader className="pb-3">

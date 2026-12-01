@@ -22,7 +22,7 @@ Un proceso por país (`conciliaciones.colombia`, `conciliaciones.mexico`…). La
 
 ## Flujo del usuario
 
-1. Elige el **banco** (combobox; lista desde BD, solo bancos activos del país). Cambiar de banco limpia el resultado. Debajo aparece el **periodo vigente** del banco ("Conciliando noviembre 2026 hasta el 3 de diciembre") y, con nivel `usar`, el botón **Cambiar periodo** (ver [Periodo por banco](#periodo-por-banco)).
+1. Elige el **banco** (combobox; lista desde BD, solo bancos activos del país). Cambiar de banco limpia el resultado. Debajo aparece el **periodo vigente** del banco ("Conciliando noviembre 2026", cierre previsto el 3 de diciembre) y, con nivel `usar`, los botones **Cambiar periodo** y **Realizar cierre** (ver [Periodo por banco](#periodo-por-banco)).
 2. Sube el **Extracto bancario** (obligatorio) y, si la tiene, la **Conciliación anterior (Excel de contadores)** (opcional). El extracto acepta `.xlsx`, `.xls`, `.csv`; la conciliación anterior solo `.xlsx` (se valida al elegirla y antes de enviar). Máx. 10 MB c/u.
 3. Pulsa **Procesar conciliación**. Se ve el estado "Procesando…" mientras n8n trabaja en segundo plano (la página consulta el resultado cada 4 s).
 4. Al terminar, aparece **Descargar** con el Excel resultante. Se puede cancelar quitando el archivo o el banco (aborta las peticiones en curso).
@@ -106,7 +106,7 @@ El navegador consulta cada 4 s (máx. 15 min). La ruta exige el mismo acceso `us
 | `periodo` | texto | mes que se concilia, `YYYY-MM` |
 | `periodoDesde` | texto | primer día del mes, `YYYY-MM-DD` |
 | `periodoHasta` | texto | último día del mes, `YYYY-MM-DD` |
-| `periodoCierre` | texto | fecha de cierre configurada, `YYYY-MM-DD` (solo si hay una vigente) |
+| `periodoCierre` | texto | fecha de cierre prevista, `YYYY-MM-DD` (solo si el banco tiene periodo configurado) |
 | `file` | archivo | extracto bancario (obligatorio) |
 | `previous` | archivo | conciliación anterior de los contadores, `.xlsx` (opcional; solo si se subió) |
 | `resultUploadUrl` | texto | URL firmada de Supabase donde n8n sube el Excel (`PUT`) |
@@ -140,13 +140,14 @@ Insertar o editar una fila en `conciliaciones.bancos` (`pais`, `slug`, `nombre`,
 
 ## Periodo por banco
 
-Los contadores definen en el portal, **por banco**, el mes que concilian y hasta qué día se sigue trabajando ese mes por el cierre (p. ej. noviembre hasta el 3 de diciembre). Solo cuentan los registros con fecha dentro del mes del periodo; los de otros meses (p. ej. octubre en un extracto de noviembre) se descartan **en n8n**.
+Los contadores definen en el portal, **por banco**, el mes que concilian y la fecha en que planean cerrarlo (p. ej. noviembre, cierre el 3 de diciembre). Solo cuentan los registros con fecha dentro del mes del periodo; los de otros meses (p. ej. octubre en un extracto de noviembre) se descartan **en n8n**.
 
 - **Dónde se configura:** sección "Banco a conciliar" → **Cambiar periodo** (nivel `usar` del país). Server action `guardarPeriodoBanco` (`src/lib/conciliaciones/actions.ts`); escribe con el cliente admin e invalida la caché `conciliacion-bancos`.
 - **Datos:** columnas `periodo` (primer día del mes), `periodo_cierre`, `periodo_actualizado_por`, `periodo_actualizado_en` en `conciliaciones.bancos` (migración `20261109140000_conciliaciones_periodo_banco.sql`). El cierre no puede ser antes del último día del mes.
-- **Regla** (`src/lib/conciliaciones/periodo.ts`, con la fecha de hoy en la zona horaria del país):
-  - hoy ≤ `periodo_cierre` → se concilia el mes configurado.
-  - pasado el cierre o sin configurar → se concilia el **mes en curso**.
+- **Regla** (`src/lib/conciliaciones/periodo.ts`):
+  - con periodo configurado → se concilia ese mes **hasta que alguien realiza el cierre**, aunque la fecha de cierre ya haya pasado (el portal la muestra como *vencido hace N días*). Se puede volver a un mes anterior con **Cambiar periodo**.
+  - sin configurar → se concilia el **mes en curso** (fecha de hoy en la zona horaria del país).
+- **Realizar cierre:** server action `realizarCierreBanco`. Pasa el banco al mes siguiente con el mismo margen de días tras fin de mes (noviembre con cierre el 5/12 → diciembre con cierre el 5/01). Recibe el mes que el contador ve; si ya no coincide con el de la BD (otro cerró antes), no avanza.
 - **n8n:** el servidor (no el navegador) calcula el periodo y lo envía como `periodo`, `periodoDesde`, `periodoHasta` y `periodoCierre` a `/webhook/reconciliation` y a los webhooks de unificación (`banorte-txt-a-excel`, `unificar-extractos`). Cada flujo debe filtrar las filas del extracto con `periodoDesde ≤ fecha ≤ periodoHasta` antes de conciliar y, si quiere, informar las descartadas en `X-Registros-Fuera-Periodo`. La conciliación anterior (`previous`) no se filtra: trae los pendientes de meses previos.
   - En el orquestador `Reconciliation (Webhook)`: **Classify Files** fuerza `overrides.netsuite.desde/hasta` al mes del periodo, así todos los adapters consultan NetSuite solo en ese mes (hasta fin de mes cuando ya pasó; si el mes sigue en curso, cada adapter usa su tope por defecto). **Apply period** descarta además **siempre** los registros de NetSuite con fecha contable fuera del mes, aunque crucen por llave: una referencia de otro mes puede repetirse en este y cruzar mal.
   - México: los adapters consultan NetSuite **hasta ayer** (como el adapter General), aunque el extracto llegue a una fecha anterior; lo posterior al extracto sale como *Solo en NetSuite*. Banorte ubica el extracto en el periodo por **Fecha Abono** (lo que entró a la cuenta en el mes) y consulta NetSuite solo del día 1 del mes en adelante. Una venta del 30/10 abonada el 03/11 sale en noviembre como *Banco sin contabilidad*: su registro contable es de octubre y no se cruza con otro mes.

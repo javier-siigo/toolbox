@@ -1,10 +1,12 @@
 /**
  * Periodo de conciliación de un banco. Seguro para cliente y servidor.
  *
- * Los contadores configuran por banco el mes que concilian (`periodo`) y la fecha de
- * cierre hasta la que se sigue trabajando ese mes (`cierre`). Regla:
- *   - hoy ≤ cierre   → se concilia el mes configurado (p. ej. noviembre hasta el 3 de diciembre)
- *   - si no / vacío  → se concilia el mes en curso del país
+ * Los contadores configuran por banco el mes que concilian (`periodo`) y la fecha en la
+ * que planean cerrarlo (`cierre`). Regla:
+ *   - configurado → se concilia el mes configurado hasta que alguien **realiza el cierre**
+ *                   (botón "Realizar cierre"), aunque la fecha de cierre ya haya pasado.
+ *                   La fecha es solo la meta; pasada, el portal la muestra como vencida.
+ *   - sin configurar → se concilia el mes en curso del país
  * Solo cuentan los registros con fecha entre `desde` y `hasta` (el mes completo).
  */
 
@@ -37,7 +39,7 @@ export interface PeriodoVigente {
   hasta: string;
   /** Fecha de cierre configurada, si aplica. */
   cierre: string | null;
-  /** false: no hay configuración vigente y se usa el mes en curso. */
+  /** false: no hay configuración y se usa el mes en curso. */
   configurado: boolean;
 }
 
@@ -64,15 +66,41 @@ export function ultimoDiaDelMes(mes: string): string {
 }
 
 export function periodoVigente(config: PeriodoConfig, hoy: string): PeriodoVigente {
-  const vigente = config.periodo && config.cierre && hoy <= config.cierre;
-  const mes = vigente ? config.periodo!.slice(0, 7) : hoy.slice(0, 7);
+  const configurado = Boolean(config.periodo && config.cierre);
+  const mes = configurado ? config.periodo!.slice(0, 7) : hoy.slice(0, 7);
   return {
     mes,
     desde: `${mes}-01`,
     hasta: ultimoDiaDelMes(mes),
-    cierre: vigente ? config.cierre : null,
-    configurado: Boolean(vigente),
+    cierre: configurado ? config.cierre : null,
+    configurado,
   };
+}
+
+/** Días de `desde` a `hasta` (`YYYY-MM-DD`); negativo si `hasta` es anterior. */
+export function diasEntre(desde: string, hasta: string): number {
+  return Math.round((Date.parse(hasta) - Date.parse(desde)) / 86_400_000);
+}
+
+function sumarDias(fecha: string, dias: number): string {
+  const [y, m, d] = partes(fecha);
+  return new Date(Date.UTC(y, m - 1, d + dias)).toISOString().slice(0, 10);
+}
+
+/** `2026-12` → `2027-01`. */
+export function mesSiguiente(mes: string): string {
+  const [y, m] = partes(mes);
+  return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
+}
+
+/**
+ * Periodo que sigue al realizar el cierre de `mes`: el mes siguiente, con el mismo
+ * margen de días tras fin de mes (noviembre hasta el 5/12 → diciembre hasta el 5/01).
+ */
+export function siguientePeriodo(mes: string, cierre: string | null): { mes: string; cierre: string } {
+  const margen = cierre ? Math.max(0, diasEntre(ultimoDiaDelMes(mes), cierre)) : 0;
+  const siguiente = mesSiguiente(mes);
+  return { mes: siguiente, cierre: sumarDias(ultimoDiaDelMes(siguiente), margen) };
 }
 
 /**

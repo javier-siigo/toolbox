@@ -1,19 +1,31 @@
 "use client";
 
 import * as React from "react";
-import { CalendarRange, Pencil, TriangleAlert } from "lucide-react";
+import { CalendarCheck, CalendarRange, Loader2, Pencil, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { guardarPeriodoBanco } from "@/lib/conciliaciones/actions";
+import { guardarPeriodoBanco, realizarCierreBanco } from "@/lib/conciliaciones/actions";
 import {
+  diasEntre,
   fechaLarga,
   hoyEnPais,
   nombreMes,
   periodoVigente,
+  siguientePeriodo,
   ultimoDiaDelMes,
   validarPeriodo,
 } from "@/lib/conciliaciones/periodo";
@@ -34,10 +46,6 @@ interface PeriodoBancoProps {
 function diaMes(fecha: string): string {
   const [, m, d] = fecha.split("-");
   return `${d}/${m}`;
-}
-
-function diasEntre(desde: string, hasta: string): number {
-  return Math.round((Date.parse(hasta) - Date.parse(desde)) / 86_400_000);
 }
 
 function capitalizar(texto: string): string {
@@ -77,6 +85,24 @@ export function PeriodoBanco({ pais, banco, editable, disabled, onSaved }: Perio
   const [cierre, setCierre] = React.useState(vigente.cierre ?? ultimoDiaDelMes(vigente.mes));
   const [pending, startTransition] = React.useTransition();
   const error = validarPeriodo(mes, cierre);
+  const [confirmarCierre, setConfirmarCierre] = React.useState(false);
+  const [cerrando, startCierre] = React.useTransition();
+  const proximo = siguientePeriodo(vigente.mes, vigente.cierre);
+
+  function realizarCierre() {
+    startCierre(async () => {
+      const res = await realizarCierreBanco({ pais, banco: banco.slug, mes: vigente.mes });
+      if (!res.ok) {
+        toast.error(res.error);
+        return;
+      }
+      onSaved(`${res.mes}-01`, res.cierre);
+      setConfirmarCierre(false);
+      toast.success(
+        `${banco.nombre}: ${nombreMes(vigente.mes)} cerrado. Ahora se concilia ${nombreMes(res.mes)}.`,
+      );
+    });
+  }
 
   function abrir(next: boolean) {
     if (next) {
@@ -97,11 +123,7 @@ export function PeriodoBanco({ pais, banco, editable, disabled, onSaved }: Perio
       }
       onSaved(`${mes}-01`, cierre);
       setOpen(false);
-      toast.success(
-        cierre < hoy
-          ? `Periodo guardado. El cierre ya pasó: se concilia el mes en curso.`
-          : `${banco.nombre}: conciliando ${nombreMes(mes)} hasta el ${fechaLarga(cierre)}`,
-      );
+      toast.success(`${banco.nombre}: conciliando ${nombreMes(mes)}, cierre el ${fechaLarga(cierre)}`);
     });
   }
 
@@ -127,11 +149,17 @@ export function PeriodoBanco({ pais, banco, editable, disabled, onSaved }: Perio
           {vigente.cierre ? (
             <>
               <span className="font-mono font-medium tabular-nums">{diaMes(vigente.cierre)}</span>
-              <span className="text-xs text-muted-foreground">
-                {diasCierre === 0
-                  ? "· hoy es el último día"
-                  : `· ${diasCierre === 1 ? "falta 1 día" : `faltan ${diasCierre} días`}`}
-              </span>
+              {diasCierre !== null && diasCierre < 0 ? (
+                <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                  · vencido hace {-diasCierre === 1 ? "1 día" : `${-diasCierre} días`}
+                </span>
+              ) : (
+                <span className="text-xs text-muted-foreground">
+                  {diasCierre === 0
+                    ? "· es hoy"
+                    : `· ${diasCierre === 1 ? "falta 1 día" : `faltan ${diasCierre} días`}`}
+                </span>
+              )}
             </>
           ) : (
             <>
@@ -148,6 +176,7 @@ export function PeriodoBanco({ pais, banco, editable, disabled, onSaved }: Perio
         </Dato>
       </dl>
       {editable && (
+        <div className="flex flex-wrap items-center gap-2">
         <Popover open={open} onOpenChange={abrir}>
           <PopoverTrigger asChild>
             <Button type="button" variant="outline" size="sm" disabled={disabled}>
@@ -160,8 +189,8 @@ export function PeriodoBanco({ pais, banco, editable, disabled, onSaved }: Perio
               <div className="flex flex-col gap-1">
                 <p className="text-sm font-medium text-foreground">Periodo de {banco.nombre}</p>
                 <p className="text-xs text-muted-foreground">
-                  Aplica a todos los que concilian este banco. Pasada la fecha de cierre se concilia
-                  el mes en curso.
+                  Aplica a todos los que concilian este banco. Puedes volver a un mes anterior. El
+                  mes no cambia solo: pasa al siguiente cuando alguien realiza el cierre.
                 </p>
               </div>
               <div className="flex flex-col gap-1.5">
@@ -183,7 +212,7 @@ export function PeriodoBanco({ pais, banco, editable, disabled, onSaved }: Perio
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="periodo-cierre">Se sigue conciliando hasta el</Label>
+                <Label htmlFor="periodo-cierre">Fecha de cierre prevista</Label>
                 <Input
                   id="periodo-cierre"
                   type="date"
@@ -202,7 +231,7 @@ export function PeriodoBanco({ pais, banco, editable, disabled, onSaved }: Perio
                     <span className="font-medium text-foreground">
                       {fechaLarga(`${mes}-01`)} al {fechaLarga(ultimoDiaDelMes(mes))}
                     </span>{" "}
-                    hasta el{" "}
+                    con cierre previsto el{" "}
                     <span className="font-medium text-foreground">{fechaLarga(cierre)}</span>.
                   </p>
                 )
@@ -218,6 +247,45 @@ export function PeriodoBanco({ pais, banco, editable, disabled, onSaved }: Perio
             </form>
           </PopoverContent>
         </Popover>
+        <Button
+          type="button"
+          size="sm"
+          variant={diasCierre !== null && diasCierre < 0 ? "default" : "outline"}
+          disabled={disabled || cerrando}
+          onClick={() => setConfirmarCierre(true)}
+        >
+          <CalendarCheck className="size-3.5" aria-hidden />
+          Realizar cierre
+        </Button>
+        <AlertDialog open={confirmarCierre} onOpenChange={(v) => !cerrando && setConfirmarCierre(v)}>
+          <AlertDialogContent size="sm">
+            <AlertDialogHeader>
+              <AlertDialogTitle>¿Cerrar {nombreMes(vigente.mes)}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                {banco.nombre} pasa a conciliar{" "}
+                <span className="font-medium text-foreground">{nombreMes(proximo.mes)}</span>, con
+                cierre el {fechaLarga(proximo.cierre)}. Aplica a todos los que concilian este banco.
+                Si te equivocas, puedes volver con Cambiar periodo.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel variant="ghost" disabled={cerrando}>
+                Cancelar
+              </AlertDialogCancel>
+              <AlertDialogAction
+                disabled={cerrando}
+                onClick={(e) => {
+                  e.preventDefault();
+                  realizarCierre();
+                }}
+              >
+                {cerrando && <Loader2 className="size-4 animate-spin" />}
+                Realizar cierre
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+        </div>
       )}
     </div>
   );
