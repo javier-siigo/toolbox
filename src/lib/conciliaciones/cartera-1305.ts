@@ -25,17 +25,22 @@ interface CuentaAR {
   numero: string;
 }
 
-/** Cuentas de movimiento 1305xx de tipo cuentas por cobrar, cacheadas 1 h. */
-export const getCuentas1305 = unstable_cache(
+/**
+ * Cuentas de movimiento de tipo cuentas por cobrar (1305xx y la genérica "Accounts Receivable",
+ * que no tiene número), cacheadas 1 h. Son las mismas que toma el informe *Antigüedad de AR*
+ * de NetSuite: un diario que mueve un tercero entre la 13050501 y la genérica se netea a 0 en
+ * ese informe, y solo cuadra si se leen las dos (pasó con un diario de 37 pesos en oct-2026).
+ */
+export const getCuentasCartera = unstable_cache(
   async (): Promise<CuentaAR[]> => {
     const filas = await consultar(
-      "SELECT id, acctnumber FROM account WHERE acctnumber LIKE '1305%' AND issummary = 'F' AND accttype = 'AcctRec' ORDER BY id",
+      "SELECT id, acctnumber, BUILTIN.DF(id) AS nombre FROM account WHERE accttype = 'AcctRec' AND issummary = 'F' ORDER BY id",
     );
     return filas
-      .map((r) => ({ id: String(r.id ?? ""), numero: String(r.acctnumber ?? "") }))
+      .map((r) => ({ id: String(r.id ?? ""), numero: String(r.acctnumber || r.nombre || r.id || "") }))
       .filter((c) => /^\d+$/.test(c.id));
   },
-  ["netsuite-cuentas-1305"],
+  ["netsuite-cuentas-cartera-ar"],
   { revalidate: 3600 },
 );
 
@@ -127,8 +132,8 @@ function aPartida(r: Record<string, unknown>, numeroCuenta: Map<string, string>,
 }
 
 async function contexto() {
-  const cuentas = await getCuentas1305();
-  if (cuentas.length === 0) throw new NetSuiteError("No se encontraron cuentas 1305 en NetSuite.", "netsuite_query");
+  const cuentas = await getCuentasCartera();
+  if (cuentas.length === 0) throw new NetSuiteError("No se encontraron cuentas por cobrar en NetSuite.", "netsuite_query");
   return { cuentas, numeroCuenta: new Map(cuentas.map((c) => [c.id, c.numero])) };
 }
 

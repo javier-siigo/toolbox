@@ -3,13 +3,14 @@
  * Seguro para cliente y servidor: no consulta nada.
  *
  * La antigüedad de AR "a fecha de" se reconstruye así:
- *   1. Partidas abiertas hoy en las cuentas 1305 (facturas sin pagar, créditos sin aplicar),
+ *   1. Partidas abiertas hoy en las cuentas por cobrar (1305xx y la genérica "Accounts
+ *      Receivable", las mismas del informe Antigüedad de AR): facturas sin pagar, créditos sin aplicar,
  *      con fecha hasta el corte. Se piden por tramos de fecha porque NetSuite tarda por rango.
  *   2. Se les devuelve lo aplicado DESPUÉS del corte: una aplicación cuenta en la fecha
  *      más tardía de sus dos documentos (un pago del 30/10 aplicado a una factura del 1/11
  *      estaba abierto el 31/10). Esto trae también partidas que hoy están cerradas.
- *   3. Se suma por tercero; los terceros con saldo < 0 se listan con sus documentos,
- *      sin las facturas de venta (la factura y el pago no se netean entre sí en el reporte).
+ *   3. Se suma por tercero; los terceros con saldo < 0 se listan con todos sus documentos
+ *      (facturas incluidas, una fila por documento): la suma de los documentos es el saldo.
  * Ver docs/procesos/02-conciliaciones.md → "Conciliación 1305".
  */
 
@@ -88,7 +89,7 @@ export interface TerceroNegativo {
   tercero: Tercero;
   saldo: number;
   lineas: LineaNegativa[];
-  /** Facturas de venta abiertas del tercero: suman al saldo pero no se listan. */
+  /** Facturas de venta abiertas del tercero (ya están en `lineas`), para informarlas aparte. */
   facturas: number;
   facturasSaldo: number;
 }
@@ -263,21 +264,33 @@ function diasEntre(desde: string, hasta: string): number {
   return Math.round((Date.parse(`${hasta}T00:00:00Z`) - Date.parse(`${desde}T00:00:00Z`)) / 86_400_000);
 }
 
-/** Terceros negativos con sus documentos (sin facturas de venta), ordenados por nombre. */
+/**
+ * Terceros negativos con todos sus documentos, ordenados por nombre. Como el informe de
+ * NetSuite, un documento es una fila por tercero aunque tenga varias líneas en cartera (se
+ * suman y, si se anulan, no se lista), y se listan también las facturas de venta: así la
+ * suma de los documentos es exactamente el saldo del tercero.
+ */
 export function negativos(calc: Calculo, terceros: Map<string, Tercero>, corte: string): TerceroNegativo[] {
   const out: TerceroNegativo[] = [];
   for (const id of calc.idsNegativos) {
     const tercero = terceros.get(id) ?? { id, nombre: `Cliente ${id}`, documento: "" };
-    const partidas = calc.partidasPorTercero.get(id) ?? [];
+    const porDocumento = new Map<string, { p: Partida; saldo: number; cuentas: Set<string> }>();
+    for (const p of calc.partidasPorTercero.get(id) ?? []) {
+      const d = porDocumento.get(p.tid);
+      if (d) {
+        d.saldo += saldoAlCorte(p);
+        d.cuentas.add(p.cuenta);
+      } else porDocumento.set(p.tid, { p, saldo: saldoAlCorte(p), cuentas: new Set([p.cuenta]) });
+    }
     let facturas = 0;
     let facturasSaldo = 0;
     const lineas: LineaNegativa[] = [];
-    for (const p of partidas) {
-      const saldo = saldoAlCorte(p);
+    for (const { p, saldo: s, cuentas } of porDocumento.values()) {
+      const saldo = Math.round(s * 100) / 100;
+      if (Math.abs(saldo) < 0.005) continue;
       if (p.tipo === "CustInvc") {
         facturas++;
         facturasSaldo += saldo;
-        continue;
       }
       lineas.push({
         tercero,
@@ -287,7 +300,7 @@ export function negativos(calc: Calculo, terceros: Map<string, Tercero>, corte: 
         // Notas crédito, pagos y diarios no tienen vencimiento: el informe de NetSuite usa la fecha.
         vence: p.vence ?? p.fecha,
         diasVencido: diasEntre(p.vence ?? p.fecha, corte),
-        cuenta: p.cuenta,
+        cuenta: [...cuentas].join(", "),
         saldo,
       });
     }

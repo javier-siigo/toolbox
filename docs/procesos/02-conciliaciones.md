@@ -352,7 +352,7 @@ Hojas: **Resumen** (parámetros, avisos, conteos, totales y casos), **Conciliaci
 
 ## Conciliación 1305
 
-Reemplaza el proceso manual de *Antigüedad de AR → Detalle* + tabla dinámica + BUSCARV: lista los **terceros cuyo saldo en las cuentas 1305 es negativo a una fecha de corte**, con los documentos que lo explican. Proceso de permisos: `conciliaciones.cartera-1305` (migración `20261124120000_conciliacion_cartera_1305.sql`); basta el nivel `ver` porque solo lee NetSuite. No usa Storage ni n8n.
+Reemplaza el proceso manual de *Antigüedad de AR → Detalle* + tabla dinámica + BUSCARV: lista los **terceros cuyo saldo en cartera (cuentas por cobrar) es negativo a una fecha de corte**, con los documentos que lo explican. Proceso de permisos: `conciliaciones.cartera-1305` (migración `20261124120000_conciliacion_cartera_1305.sql`); basta el nivel `ver` porque solo lee NetSuite. No usa Storage ni n8n.
 
 ### Flujo del usuario
 
@@ -364,9 +364,9 @@ Reemplaza el proceso manual de *Antigüedad de AR → Detalle* + tabla dinámica
 
 Lo mismo que el Excel manual, calculado desde NetSuite:
 
-1. **Partidas abiertas hoy** en las cuentas de movimiento `1305%` de tipo *AcctRec* (13050501 a 13050505), libro principal, subsidiaria de la línea: `transactionaccountingline.amountunpaid` (débitos) o `paymentamountunused` (créditos) distinto de 0, con fecha ≤ corte. El tercero es `transactionline.entity` (los diarios lo llevan por línea) o `transaction.entity`.
+1. **Partidas abiertas hoy** en todas las cuentas de movimiento de tipo *AcctRec* (13050501 a 13050505, la genérica *Accounts Receivable* sin número y la 81050501): las mismas que toma el informe *Antigüedad de AR*. Libro principal, subsidiaria de la línea: `transactionaccountingline.amountunpaid` (débitos) o `paymentamountunused` (créditos) distinto de 0, con fecha ≤ corte. El tercero es `transactionline.entity` (los diarios lo llevan por línea) o `transaction.entity`.
 2. **Antigüedad "a fecha de"**: a cada partida se le devuelve lo aplicado **después del corte**, según `previoustransactionlinelink` (`linktype = 'Payment'`). Una aplicación cuenta en la **fecha más tardía de sus dos documentos**: un pago del 30/10 aplicado a una factura del 1/11 seguía abierto el 31/10. Esto también trae partidas que hoy están cerradas.
-3. Saldo por tercero = suma de sus partidas al corte. Los terceros con saldo < 0 se listan con sus documentos **sin las facturas de venta** (la factura y el pago no se netean entre sí; las facturas suman al saldo del tercero y se informan aparte).
+3. Saldo por tercero = suma de sus partidas al corte. Los terceros con saldo < 0 se listan con **todos** sus documentos, **facturas incluidas**, una fila por documento (las líneas de un mismo documento se suman; si se anulan no se lista). Así la suma de los documentos es exactamente el saldo del tercero y el total de *Documentos* es el mismo de la hoja *1305 Negative DOC*.
 
 ### Flujo técnico
 
@@ -382,11 +382,20 @@ Lo mismo que el Excel manual, calculado desde NetSuite:
 
 - **Resumen**: parámetros, terceros negativos y su saldo, documentos listados, cartera total al corte y desglose por tipo de transacción.
 - **Terceros negativos**: un tercero por fila (cliente, KS Documento, saldo, documentos, facturas abiertas), con totales `SUBTOTAL` que respetan el filtro.
-- **Documentos**: el equivalente a la hoja *1305 Negative DOC* (cliente, KS Documento, tipo, fecha, número, vencimiento, días vencido, cuenta, saldo pendiente).
+- **Documentos**: el equivalente a la hoja *1305 Negative DOC* (cliente, KS Documento, tipo, fecha, número, vencimiento, días vencido, cuenta, saldo pendiente), facturas incluidas: su total es el saldo negativo de los terceros.
 
 ### Validación con octubre 2026 (SIIGO S.A.S)
 
 Contra el Excel manual *Informe 1305 Negativa Octubre 2026* (1.496 terceros, 1.530 documentos, −527.983.175,45): la página dio el 24/11/2026 **1.497 terceros y 1.531 documentos por −527.983.212,45**, en 440 s. La única diferencia es un diario de −37. En el cruce documento a documento con las consultas de prueba, 1.516 coinciden al peso. Cartera total 31.095,9 M vs 31.115,1 M del informe de NetSuite (0,06 %). Diferencias: dos documentos de terceros a los que después se les cambió el KS Documento (se agregó `001`), una nota crédito de −74.931 que se perdió por paginar sin orden (corregido) y un diario de −37. El 31/10 existe el asiento 2005417 por 527.983.175,45, el total del informe manual: la reclasificación hecha con este resultado.
+
+### Ajuste de diciembre 2026: cuentas y facturas
+
+Al validar noviembre 2026 quedaban dos diferencias contra el informe manual, y las dos se corrigieron en el portal para que cuadre sin retoques:
+
+- **$37 de BIOPROTECCIÓN S.A.S (900283924).** El diario 1262922 (id 37167551, 31/08/2024) lleva +37 a la cuenta genérica *Accounts Receivable* y −37 a la 13050501, los dos al mismo cliente. El informe *Antigüedad de AR* lee todas las cuentas por cobrar y los netea a 0; el portal solo leía las `1305%` y veía −37. Ahora lee todas las cuentas *AcctRec* de movimiento.
+- **Facturas de venta.** En noviembre la hoja *1305 Negative DOC* incluyó las facturas abiertas de los terceros negativos (en octubre no), y el portal las dejaba por fuera: −687.040.647,15 contra −686.499.509,15. Ahora *Documentos* lista todos los documentos del tercero y su total es el saldo negativo de los terceros, el mismo criterio del asiento de reclasificación.
+
+La **cartera total** de octubre (31.070,4 M en el portal vs 31.115,1 M en el informe) no es un error de cálculo: el informe manual se exportó antes del 04/11/2026, y ese día se crearon movimientos con fecha ≤ 31/10. Las reclasificaciones 2005416 (reversión de la 1979454, −572.807.781,33) y 2005417 (+527.983.175,45, el total del informe), ambas a nombre de SIIGO S.A.S, se crearon el 04/11, y también algunas aplicaciones de notas crédito del 29/10 a diarios (p. ej. 1908696 y 1976793). El portal lee NetSuite como está al generarse, así que un informe *Antigüedad de AR* exportado el mismo día debe cuadrar. Para comparar, los dos tienen que sacarse después de los ajustes del cierre.
 
 ## Errores
 

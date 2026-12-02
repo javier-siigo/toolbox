@@ -142,16 +142,16 @@ function escribirResumen(
   seccion("Parámetros");
   dato("Subsidiaria", p.subsidiaria);
   dato("Fecha de corte", isoADate(p.corte), FMT_FECHA);
-  dato("Cuentas", "1305 (cuentas de movimiento por cobrar)");
+  dato("Cuentas", "Cuentas por cobrar (1305xx y Accounts Receivable)");
   fila++;
   seccion("Resultado");
   dato("Terceros con saldo negativo", negativos.length, FMT_ENTERO);
   dato("Saldo negativo de esos terceros", totalNeg, FMT_MONEDA, true);
-  dato("Documentos listados (sin facturas de venta)", docs, FMT_ENTERO);
+  dato("Documentos listados (facturas incluidas)", docs, FMT_ENTERO);
   dato("Suma de los documentos listados", totalDocs, FMT_MONEDA, true);
   fila++;
   seccion("Cartera al corte");
-  dato("Saldo total de la cartera 1305", resumen.carteraTotal, FMT_MONEDA);
+  dato("Saldo total de la cartera", resumen.carteraTotal, FMT_MONEDA);
   dato("Partidas abiertas", resumen.partidas, FMT_ENTERO);
   dato("Terceros con partidas abiertas", resumen.terceros, FMT_ENTERO);
   fila++;
@@ -182,7 +182,7 @@ function escribirResumen(
   hoja.mergeCells(fila, 2, fila + 2, 4);
   nota.value =
     "Saldo de cada partida a la fecha de corte: lo pendiente hoy más lo aplicado después del corte. " +
-    "Un tercero entra si la suma de sus partidas es negativa; sus facturas de venta suman al saldo pero no se listan en Documentos.";
+    "Un tercero entra si la suma de sus partidas es negativa; en Documentos van todos sus documentos, facturas incluidas, así que suman su saldo.";
   nota.font = { size: 9, italic: true, color: { argb: C.tenue } };
   nota.alignment = { wrapText: true, vertical: "top" };
 }

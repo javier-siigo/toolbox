@@ -241,8 +241,8 @@ export function Cartera1305Page({ subsidiarias, errorSubsidiarias }: Cartera1305
       <header className="flex min-w-0 flex-col gap-2 h-short:gap-1">
         <h1 className="text-base font-semibold tracking-tight text-foreground">Conciliación 1305</h1>
         <p className="max-w-3xl text-sm text-muted-foreground h-tiny:sr-only">
-          Reconstruye la cartera de las cuentas 1305 a la fecha de corte, suma el saldo de cada tercero y lista los
-          documentos de los terceros que quedan con saldo negativo. Las facturas de venta no se netean contra los pagos.
+          Reconstruye la cartera por cobrar a la fecha de corte (las mismas cuentas del informe Antigüedad de AR), suma el
+          saldo de cada tercero y lista todos los documentos de los terceros que quedan con saldo negativo, facturas incluidas.
         </p>
       </header>
 
@@ -462,7 +462,7 @@ function Resultados({ resultado }: { resultado: Resultado }) {
         <Indicador etiqueta="Terceros con saldo negativo" valor={fmtEntero.format(negativos.length)} detalle={`de ${fmtEntero.format(resumen.terceros)} con cartera abierta`} />
         <Indicador etiqueta="Saldo negativo" valor={fmtPesos.format(totalNeg)} tono="negativo" detalle="suma del saldo de esos terceros" />
         <Indicador etiqueta="Documentos a revisar" valor={fmtEntero.format(docs)} detalle={`suman ${fmtPesos.format(sumaDocs)}`} />
-        <Indicador etiqueta="Cartera 1305 al corte" valor={fmtPesos.format(resumen.carteraTotal)} detalle={`${fmtEntero.format(resumen.partidas)} partidas abiertas`} />
+        <Indicador etiqueta="Cartera al corte" valor={fmtPesos.format(resumen.carteraTotal)} detalle={`${fmtEntero.format(resumen.partidas)} partidas abiertas`} />
       </section>
 
       <section aria-labelledby="c1305-terceros" className={cn(CARD, "gap-4 p-0 h-short:p-0")}>
@@ -532,7 +532,7 @@ function Resultados({ resultado }: { resultado: Resultado }) {
                       <td className="px-3 py-2 font-mono text-xs tabular-nums text-muted-foreground">{t.tercero.documento || "—"}</td>
                       <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
                         {t.lineas.length}
-                        {t.facturas > 0 && <span className="ml-1 text-xs">+ {t.facturas} fact.</span>}
+                        {t.facturas > 0 && <span className="ml-1 text-xs">({t.facturas} fact.)</span>}
                       </td>
                       <td className="px-5 py-2 text-right font-mono tabular-nums text-rose-700 dark:text-rose-400">{fmtPesos.format(t.saldo)}</td>
                     </tr>
@@ -564,14 +564,6 @@ function Resultados({ resultado }: { resultado: Resultado }) {
                                   <td className="py-1 pr-2 text-right font-mono tabular-nums">{fmtPesos.format(l.saldo)}</td>
                                 </tr>
                               ))}
-                              {t.facturas > 0 && (
-                                <tr className="border-t border-border/50 text-muted-foreground">
-                                  <td className="py-1 pr-3" colSpan={6}>
-                                    {t.facturas === 1 ? "Factura de venta abierta" : `Facturas de venta abiertas (${t.facturas})`}: suma al saldo del tercero, no se lista
-                                  </td>
-                                  <td className="py-1 pr-2 text-right font-mono tabular-nums">{fmtPesos.format(t.facturasSaldo)}</td>
-                                </tr>
-                              )}
                             </tbody>
                           </table>
                         </td>
