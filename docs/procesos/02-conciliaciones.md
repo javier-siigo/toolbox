@@ -381,7 +381,7 @@ Lo mismo que el Excel manual, calculado desde NetSuite:
 ### Excel
 
 - **Resumen**: parámetros, terceros negativos y su saldo, documentos listados, cartera total al corte y desglose por tipo de transacción.
-- **Terceros negativos**: un tercero por fila (cliente, KS Documento, saldo, documentos, facturas abiertas), con totales `SUBTOTAL` que respetan el filtro.
+- **Terceros negativos**: un tercero por fila (cliente, KS Documento, saldo del tercero, número de documentos), con totales `SUBTOTAL` que respetan el filtro. El saldo del tercero se calcula como la suma de sus documentos listados, así el total de la columna *Saldo del tercero* es siempre el mismo de la hoja *Documentos* (lo piden así porque otras personas comparan solo el valor).
 - **Documentos**: el equivalente a la hoja *1305 Negative DOC* (cliente, KS Documento, tipo, fecha, número, vencimiento, días vencido, cuenta, saldo pendiente), facturas incluidas: su total es el saldo negativo de los terceros.
 
 ### Validación con octubre 2026 (SIIGO S.A.S)

@@ -136,7 +136,6 @@ function escribirResumen(
   };
 
   const totalNeg = negativos.reduce((a, t) => a + t.saldo, 0);
-  const totalDocs = negativos.reduce((a, t) => a + t.lineas.reduce((b, l) => b + l.saldo, 0), 0);
   const docs = negativos.reduce((a, t) => a + t.lineas.length, 0);
 
   seccion("Parámetros");
@@ -148,7 +147,6 @@ function escribirResumen(
   dato("Terceros con saldo negativo", negativos.length, FMT_ENTERO);
   dato("Saldo negativo de esos terceros", totalNeg, FMT_MONEDA, true);
   dato("Documentos listados (facturas incluidas)", docs, FMT_ENTERO);
-  dato("Suma de los documentos listados", totalDocs, FMT_MONEDA, true);
   fila++;
   seccion("Cartera al corte");
   dato("Saldo total de la cartera", resumen.carteraTotal, FMT_MONEDA);
@@ -182,7 +180,7 @@ function escribirResumen(
   hoja.mergeCells(fila, 2, fila + 2, 4);
   nota.value =
     "Saldo de cada partida a la fecha de corte: lo pendiente hoy más lo aplicado después del corte. " +
-    "Un tercero entra si la suma de sus partidas es negativa; en Documentos van todos sus documentos, facturas incluidas, así que suman su saldo.";
+    "Un tercero entra si la suma de sus partidas es negativa. En Documentos van todos sus documentos, facturas incluidas: el total de Documentos es el mismo de la columna Saldo del tercero.";
   nota.font = { size: 9, italic: true, color: { argb: C.tenue } };
   nota.alignment = { wrapText: true, vertical: "top" };
 }
@@ -194,9 +192,6 @@ function escribirTerceros(wb: ExcelJS.Workbook, negativos: TerceroNegativo[], su
     { titulo: "KS Documento", width: 18 },
     { titulo: "Saldo del tercero", width: 20 },
     { titulo: "Documentos", width: 12 },
-    { titulo: "Suma documentos", width: 20 },
-    { titulo: "Facturas abiertas", width: 12 },
-    { titulo: "Saldo facturas", width: 18 },
   ];
   hoja.columns = columnas.map((c) => ({ width: c.width }));
   encabezado(hoja, columnas.length, "Terceros con saldo negativo", subtitulo);
@@ -207,19 +202,18 @@ function escribirTerceros(wb: ExcelJS.Workbook, negativos: TerceroNegativo[], su
   let fila = 5;
   negativos.forEach((t, i) => {
     const r = hoja.getRow(fila++);
-    const suma = t.lineas.reduce((a, l) => a + l.saldo, 0);
-    r.values = [t.tercero.nombre, t.tercero.documento, t.saldo, t.lineas.length, suma, t.facturas, t.facturas ? t.facturasSaldo : null];
+    r.values = [t.tercero.nombre, t.tercero.documento, t.saldo, t.lineas.length];
     cuerpo(r, i, columnas.length);
-    for (const j of [3, 5, 7]) r.getCell(j).numFmt = FMT_MONEDA;
-    for (const j of [4, 6]) r.getCell(j).numFmt = FMT_ENTERO;
+    r.getCell(3).numFmt = FMT_MONEDA;
+    r.getCell(4).numFmt = FMT_ENTERO;
   });
   const ultima = fila - 1;
   const tot = hoja.getRow(fila);
   tot.getCell(1).value = `Total · ${negativos.length} terceros`;
-  for (const j of [3, 4, 5, 6, 7]) {
+  for (const j of [3, 4]) {
     const col = String.fromCharCode(64 + j);
     tot.getCell(j).value = { formula: `SUBTOTAL(9,${col}5:${col}${Math.max(ultima, 5)})` };
-    tot.getCell(j).numFmt = j === 4 || j === 6 ? FMT_ENTERO : FMT_MONEDA;
+    tot.getCell(j).numFmt = j === 4 ? FMT_ENTERO : FMT_MONEDA;
   }
   filaTotal(tot, columnas.length);
   hoja.autoFilter = { from: { row: 4, column: 1 }, to: { row: Math.max(ultima, 4), column: columnas.length } };

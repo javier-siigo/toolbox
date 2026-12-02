@@ -89,9 +89,8 @@ export interface TerceroNegativo {
   tercero: Tercero;
   saldo: number;
   lineas: LineaNegativa[];
-  /** Facturas de venta abiertas del tercero (ya están en `lineas`), para informarlas aparte. */
+  /** Cuántas de `lineas` son facturas de venta (solo informativo). */
   facturas: number;
-  facturasSaldo: number;
 }
 
 export interface ResumenCartera {
@@ -283,15 +282,13 @@ export function negativos(calc: Calculo, terceros: Map<string, Tercero>, corte: 
       } else porDocumento.set(p.tid, { p, saldo: saldoAlCorte(p), cuentas: new Set([p.cuenta]) });
     }
     let facturas = 0;
-    let facturasSaldo = 0;
+    let total = 0;
     const lineas: LineaNegativa[] = [];
     for (const { p, saldo: s, cuentas } of porDocumento.values()) {
       const saldo = Math.round(s * 100) / 100;
       if (Math.abs(saldo) < 0.005) continue;
-      if (p.tipo === "CustInvc") {
-        facturas++;
-        facturasSaldo += saldo;
-      }
+      if (p.tipo === "CustInvc") facturas++;
+      total += saldo;
       lineas.push({
         tercero,
         tipo: tipoLabel(p.tipo),
@@ -305,13 +302,9 @@ export function negativos(calc: Calculo, terceros: Map<string, Tercero>, corte: 
       });
     }
     lineas.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.numero.localeCompare(b.numero));
-    out.push({
-      tercero,
-      saldo: Math.round((calc.saldosPorTercero.get(id) ?? 0) * 100) / 100,
-      lineas,
-      facturas,
-      facturasSaldo: Math.round(facturasSaldo * 100) / 100,
-    });
+    // El saldo es la suma de los documentos listados (no se recalcula aparte): así el total
+    // de la hoja Documentos y el de Terceros negativos son siempre el mismo número.
+    out.push({ tercero, saldo: Math.round(total * 100) / 100, lineas, facturas });
   }
   return out.sort((a, b) => a.tercero.nombre.localeCompare(b.tercero.nombre, "es"));
 }
