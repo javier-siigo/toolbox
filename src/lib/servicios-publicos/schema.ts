@@ -49,6 +49,8 @@ export interface Servicio {
   referencia: string | null;
   dia_corte: number | null;
   activo: boolean;
+  /** Debe quedar registrado (o pagado) todos los meses. */
+  obligatorio: boolean;
   notas: string | null;
 }
 

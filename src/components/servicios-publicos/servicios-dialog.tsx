@@ -3,7 +3,7 @@
 import { startTransition, useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ArrowLeft, Loader2, Pencil, Plus, Save } from "lucide-react";
+import { ArrowLeft, CalendarCheck, Loader2, Pencil, Plus, Save } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   cambiarActivoServicio,
+  cambiarObligatorioServicio,
   guardarServicio,
   type GuardarServicioState,
 } from "@/lib/servicios-publicos/actions";
@@ -55,7 +56,7 @@ export function ServiciosDialog({
       titulo={vista.tipo === "lista" ? "Servicios" : vista.servicio ? "Editar servicio" : "Nuevo servicio"}
       descripcion={
         vista.tipo === "lista"
-          ? "Los servicios activos son los recibos que se esperan cada mes. Los inactivos conservan su histórico."
+          ? "Los servicios activos son los recibos que se esperan cada mes; los obligatorios deben quedar registrados todos los meses. Los inactivos conservan su histórico."
           : "Con el día de corte, el portal te avisa cuando una factura debería haber llegado."
       }
     >
@@ -100,6 +101,15 @@ function Lista({
     });
   }
 
+  function toggleObligatorio(s: Servicio) {
+    setPendienteId(s.id);
+    startToggle(async () => {
+      const res = await cambiarObligatorioServicio(s.id, !s.obligatorio);
+      if (res.error) toast.error(res.error);
+      else toast.success(s.obligatorio ? "Ya no es obligatorio" : "Marcado como obligatorio cada mes");
+    });
+  }
+
   return (
     <>
       <div className="flex-1 overflow-y-auto px-5 py-4">
@@ -117,9 +127,31 @@ function Lista({
                     {s.referencia ?? "Sin referencia"} · {s.dia_corte ? `corte día ${s.dia_corte}` : "sin día de corte"}
                   </p>
                 </div>
+                {s.obligatorio && s.activo && soloLectura && (
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+                    <CalendarCheck className="size-3.5" aria-hidden />
+                    Obligatorio
+                  </span>
+                )}
                 {!s.activo && <span className="text-xs font-medium text-muted-foreground">Inactivo</span>}
                 {!soloLectura && (
                   <>
+                    {s.activo && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        aria-pressed={s.obligatorio}
+                        aria-label={`Obligatorio cada mes: ${s.proveedor} ${s.referencia ?? ""}`.trim()}
+                        title={s.obligatorio ? "Quitar de obligatorios" : "Marcar como obligatorio cada mes"}
+                        onClick={() => toggleObligatorio(s)}
+                        disabled={pending}
+                        className={cn(s.obligatorio ? "text-primary hover:text-primary" : "text-muted-foreground")}
+                      >
+                        <CalendarCheck className="size-3.5" />
+                        <span className={cn(!s.obligatorio && "sr-only")}>Obligatorio</span>
+                      </Button>
+                    )}
                     <Button type="button" variant="ghost" size="sm" onClick={() => toggle(s)} disabled={pending}>
                       {pending && pendienteId === s.id && <Loader2 className="size-3.5 animate-spin" />}
                       {s.activo ? "Desactivar" : "Activar"}

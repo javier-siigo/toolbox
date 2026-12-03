@@ -377,6 +377,7 @@ function ServicioRapido({ onCreado, onCancelar }: { onCreado: (s: Servicio) => v
         referencia: parsed.data.referencia || null,
         dia_corte: parsed.data.dia_corte ? Number(parsed.data.dia_corte) : null,
         activo: true,
+        obligatorio: false,
         notas: null,
       });
     });

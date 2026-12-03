@@ -15,6 +15,13 @@ export const TOUR_SERVICIOS_PUBLICOS: TourStep[] = [
     side: "bottom",
   },
   {
+    target: "obligatorios",
+    title: "Obligatorios del mes",
+    description:
+      "Los servicios que deben quedar registrados todos los meses y aún no lo están. Usa el botón de cada uno para avanzar, o \"Copiar lista\" para enviar el recordatorio. Se marcan como obligatorios en Servicios.",
+    side: "bottom",
+  },
+  {
     target: "meses",
     title: "Conteo por mes",
     description:

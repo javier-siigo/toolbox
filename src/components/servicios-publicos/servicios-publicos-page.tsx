@@ -51,6 +51,7 @@ import {
 } from "@/lib/servicios-publicos/schema";
 import { cn } from "@/lib/utils";
 
+import { ObligatoriosPendientes } from "./obligatorios-pendientes";
 import { AlertaIndicador, ETIQUETA, EstadoBadge, FiltroSelect, Indicador, SectionLabel, TODOS } from "./bits";
 import { PasoDialog, type Paso } from "./paso-dialog";
 import { ReciboDetalle } from "./recibo-detalle";
@@ -226,8 +227,7 @@ export function ServiciosPublicosPageClient({
   const cerrarPaso = useCallback(() => setPaso(null), []);
   const cerrarDetalle = useCallback(() => setDetalleId(null), []);
 
-  function crearPendientes() {
-    const mes = filtros.mes;
+  function crearPendientes(mes: string = filtros.mes) {
     startPreparar(async () => {
       const res = await prepararMes(mes);
       if (res.error) toast.error(res.error);
@@ -282,6 +282,17 @@ export function ServiciosPublicosPageClient({
           onClick={() => setFiltros({ ...filtrosIniciales, mes: mesIndicador })}
         />
       </div>
+
+      <ObligatoriosPendientes
+        servicios={servicios}
+        recibos={recibos}
+        mes={mesIndicador}
+        mesActual={mesActual}
+        soloLectura={soloLectura}
+        onAccion={onAccion}
+        onCrearPendientes={crearPendientes}
+        creando={preparando}
+      />
 
       <section className="flex flex-col gap-2.5" data-tour="meses" aria-labelledby="sp-meses-titulo">
         <h2 id="sp-meses-titulo">
@@ -365,7 +376,7 @@ export function ServiciosPublicosPageClient({
                   {faltantes.length > 3 ? ` y ${faltantes.length - 3} más` : ""}. Créalos como pendientes de factura para hacerles seguimiento.
                 </span>
               </p>
-              <Button type="button" size="sm" variant="outline" onClick={crearPendientes} disabled={preparando} className="shrink-0">
+              <Button type="button" size="sm" variant="outline" onClick={() => crearPendientes()} disabled={preparando} className="shrink-0">
                 {preparando ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
                 Crear pendientes
               </Button>

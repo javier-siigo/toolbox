@@ -880,6 +880,7 @@ export type Database = {
           dia_corte: number | null
           id: string
           notas: string | null
+          obligatorio: boolean
           proveedor: string
           referencia: string | null
           servicio: string
@@ -893,6 +894,7 @@ export type Database = {
           dia_corte?: number | null
           id?: string
           notas?: string | null
+          obligatorio?: boolean
           proveedor: string
           referencia?: string | null
           servicio: string
@@ -906,6 +908,7 @@ export type Database = {
           dia_corte?: number | null
           id?: string
           notas?: string | null
+          obligatorio?: boolean
           proveedor?: string
           referencia?: string | null
           servicio?: string

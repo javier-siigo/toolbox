@@ -66,7 +66,7 @@ export async function getServiciosPublicos(): Promise<DatosServiciosPublicos> {
   const [servicios, recibos] = await Promise.all([
     sp
       .from("servicios")
-      .select("id, proveedor, servicio, referencia, dia_corte, activo, notas")
+      .select("id, proveedor, servicio, referencia, dia_corte, activo, obligatorio, notas")
       .order("proveedor")
       .order("servicio"),
     sp
@@ -465,6 +465,21 @@ export async function cambiarActivoServicio(id: string, activo: boolean): Promis
     .eq("id", id)
     .select("id");
   if (error) return { error: mensajeDeError("activar servicio", error) };
+  if (data.length === 0) return { error: "El servicio ya no existe. Recarga la página." };
+  revalidatePath(RUTA);
+  return { ok: true };
+}
+
+export async function cambiarObligatorioServicio(id: string, obligatorio: boolean): Promise<{ ok?: boolean; error?: string }> {
+  const acceso = await autorizar(PROCESO, "usar");
+  if (!acceso.ok) return { error: acceso.error };
+  const { data, error } = await acceso.supabase
+    .schema("servicios_publicos")
+    .from("servicios")
+    .update({ obligatorio, updated_by: acceso.userId })
+    .eq("id", id)
+    .select("id");
+  if (error) return { error: mensajeDeError("marcar obligatorio", error) };
   if (data.length === 0) return { error: "El servicio ya no existe. Recarga la página." };
   revalidatePath(RUTA);
   return { ok: true };
