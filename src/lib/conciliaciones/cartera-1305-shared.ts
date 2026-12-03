@@ -9,8 +9,9 @@
  *   2. Se les devuelve lo aplicado DESPUÉS del corte: una aplicación cuenta en la fecha
  *      más tardía de sus dos documentos (un pago del 30/10 aplicado a una factura del 1/11
  *      estaba abierto el 31/10). Esto trae también partidas que hoy están cerradas.
- *   3. Se suma por tercero; los terceros con saldo < 0 se listan con todos sus documentos
- *      (facturas incluidas, una fila por documento): la suma de los documentos es el saldo.
+ *   3. Se suma por tercero (facturas incluidas); los terceros con saldo < 0 se listan con sus
+ *      documentos SIN las facturas de venta, una fila por documento. El valor que se informa
+ *      de cada tercero es la suma de esos documentos (no el neto con facturas).
  * Ver docs/procesos/02-conciliaciones.md → "Conciliación 1305".
  */
 
@@ -87,10 +88,9 @@ export interface LineaNegativa {
 
 export interface TerceroNegativo {
   tercero: Tercero;
+  /** Suma de `lineas`: el valor que se informa y se reclasifica. */
   saldo: number;
   lineas: LineaNegativa[];
-  /** Cuántas de `lineas` son facturas de venta (solo informativo). */
-  facturas: number;
 }
 
 export interface ResumenCartera {
@@ -264,10 +264,11 @@ function diasEntre(desde: string, hasta: string): number {
 }
 
 /**
- * Terceros negativos con todos sus documentos, ordenados por nombre. Como el informe de
- * NetSuite, un documento es una fila por tercero aunque tenga varias líneas en cartera (se
- * suman y, si se anulan, no se lista), y se listan también las facturas de venta: así la
- * suma de los documentos es exactamente el saldo del tercero.
+ * Terceros negativos (por su saldo neto, facturas incluidas) con sus documentos sin las
+ * facturas de venta, ordenados por nombre. Como el informe de NetSuite, un documento es una
+ * fila por tercero aunque tenga varias líneas en cartera (se suman y, si se anulan, no se
+ * lista). El saldo informado es la suma de esos documentos: es el valor que contabilidad
+ * reclasifica, y así el total de Documentos y el de Terceros negativos son el mismo.
  */
 export function negativos(calc: Calculo, terceros: Map<string, Tercero>, corte: string): TerceroNegativo[] {
   const out: TerceroNegativo[] = [];
@@ -281,13 +282,11 @@ export function negativos(calc: Calculo, terceros: Map<string, Tercero>, corte: 
         d.cuentas.add(p.cuenta);
       } else porDocumento.set(p.tid, { p, saldo: saldoAlCorte(p), cuentas: new Set([p.cuenta]) });
     }
-    let facturas = 0;
     let total = 0;
     const lineas: LineaNegativa[] = [];
     for (const { p, saldo: s, cuentas } of porDocumento.values()) {
       const saldo = Math.round(s * 100) / 100;
-      if (Math.abs(saldo) < 0.005) continue;
-      if (p.tipo === "CustInvc") facturas++;
+      if (Math.abs(saldo) < 0.005 || p.tipo === "CustInvc") continue;
       total += saldo;
       lineas.push({
         tercero,
@@ -302,9 +301,7 @@ export function negativos(calc: Calculo, terceros: Map<string, Tercero>, corte: 
       });
     }
     lineas.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.numero.localeCompare(b.numero));
-    // El saldo es la suma de los documentos listados (no se recalcula aparte): así el total
-    // de la hoja Documentos y el de Terceros negativos son siempre el mismo número.
-    out.push({ tercero, saldo: Math.round(total * 100) / 100, lineas, facturas });
+    out.push({ tercero, saldo: Math.round(total * 100) / 100, lineas });
   }
   return out.sort((a, b) => a.tercero.nombre.localeCompare(b.tercero.nombre, "es"));
 }

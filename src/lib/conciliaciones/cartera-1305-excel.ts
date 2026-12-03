@@ -146,7 +146,7 @@ function escribirResumen(
   seccion("Resultado");
   dato("Terceros con saldo negativo", negativos.length, FMT_ENTERO);
   dato("Saldo negativo de esos terceros", totalNeg, FMT_MONEDA, true);
-  dato("Documentos listados (facturas incluidas)", docs, FMT_ENTERO);
+  dato("Documentos listados (sin facturas de venta)", docs, FMT_ENTERO);
   fila++;
   seccion("Cartera al corte");
   dato("Saldo total de la cartera", resumen.carteraTotal, FMT_MONEDA);
@@ -180,7 +180,7 @@ function escribirResumen(
   hoja.mergeCells(fila, 2, fila + 2, 4);
   nota.value =
     "Saldo de cada partida a la fecha de corte: lo pendiente hoy más lo aplicado después del corte. " +
-    "Un tercero entra si la suma de sus partidas es negativa. En Documentos van todos sus documentos, facturas incluidas: el total de Documentos es el mismo de la columna Saldo del tercero.";
+    "Un tercero entra si la suma de todas sus partidas (facturas incluidas) es negativa. Su saldo es la suma de sus documentos sin las facturas de venta: el total de Documentos es el mismo de la columna Saldo del tercero.";
   nota.font = { size: 9, italic: true, color: { argb: C.tenue } };
   nota.alignment = { wrapText: true, vertical: "top" };
 }
