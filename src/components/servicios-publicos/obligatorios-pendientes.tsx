@@ -50,14 +50,21 @@ export function ObligatoriosPendientes({
   creando: boolean;
 }) {
   const { obligatorios, pendientes } = useMemo(() => {
-    const delMes = new Map(recibos.filter((r) => r.mes === mes).map((r) => [r.servicio_id, r]));
+    // Un servicio puede tener varios recibos en el mes: se muestra el primero que falte registrar.
+    const registrado = (r: Recibo) => r.estado === "registrado" || r.estado === "pagado";
+    const delMes = new Map<string, Recibo>();
+    for (const r of recibos) {
+      if (r.mes !== mes) continue;
+      const previo = delMes.get(r.servicio_id);
+      if (!previo || (registrado(previo) && !registrado(r))) delMes.set(r.servicio_id, r);
+    }
     const obligatorios = servicios
       .filter((s) => s.activo && s.obligatorio)
       .sort((a, b) => a.proveedor.localeCompare(b.proveedor) || a.servicio.localeCompare(b.servicio));
     const pendientes: Pendiente[] = [];
     for (const s of obligatorios) {
       const r = delMes.get(s.id) ?? null;
-      if (r && (r.estado === "registrado" || r.estado === "pagado")) continue;
+      if (r && registrado(r)) continue;
       pendientes.push({ servicio: s, recibo: r, motivo: motivoDe(r) });
     }
     return { obligatorios, pendientes };

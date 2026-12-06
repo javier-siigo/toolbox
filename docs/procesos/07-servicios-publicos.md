@@ -27,7 +27,7 @@ Schema `servicios_publicos` (migración `20261029200000_servicios_publicos.sql`)
 | Tabla | Para qué |
 |---|---|
 | `servicios` | Catálogo de lo que llega cada mes: `proveedor`, `servicio` (Energía, Acueducto…), `referencia` (cuenta/contrato), `dia_corte` (1–31), `activo`, `notas`. No se borran: se **desactivan** y conservan su histórico. Único por proveedor + servicio + referencia. |
-| `recibos` | Un recibo por servicio y **mes** (`mes` = primer día del mes; único `servicio_id + mes`): `referencia`, `valor`, `fecha_corte`, `fecha_recibido`, `fecha_registro`, `fecha_pago`, `soporte_path/nombre/subido_at`, `observaciones`, `created_*`/`updated_*`. |
+| `recibos` | Recibos por servicio y **mes** (`mes` = primer día del mes). Puede haber varios del mismo servicio en un mes si son distintos (único `servicio_id + mes + valor + fecha_corte`): `referencia`, `valor`, `fecha_corte`, `fecha_recibido`, `fecha_registro`, `fecha_pago`, `soporte_path/nombre/subido_at`, `observaciones`, `created_*`/`updated_*`. |
 | `recibos_historial` | Bitácora automática (trigger `recibos_registrar_historial`): creación, cambios de estado, de valor y de soporte, con el correo de quien lo hizo y la hora. Solo lectura para los usuarios. |
 
 ### Estado: derivado de las fechas
@@ -104,7 +104,7 @@ Los errores de BD se traducen a mensajes para el usuario (`mensajeDeError`) y el
 
 ## Datos históricos (Excel)
 
-El portal guarda el histórico (un recibo por servicio y mes; nada se borra al cambiar de mes), pero **no se migró** el Excel: hay que revisar primero la pestaña *Bogota* (filas ocultas y contenido antiguo) y decidir qué meses traer. Con el archivo, la importación sería: crear los servicios, y por cada fila útil un recibo con sus fechas; el estado se deriva solo.
+El portal guarda el histórico (uno o más recibos por servicio y mes; nada se borra al cambiar de mes), pero **no se migró** el Excel: hay que revisar primero la pestaña *Bogota* (filas ocultas y contenido antiguo) y decidir qué meses traer. Con el archivo, la importación sería: crear los servicios, y por cada fila útil un recibo con sus fechas; el estado se deriva solo.
 
 ## Archivos fuente
 

@@ -159,8 +159,9 @@ export async function guardarRecibo(
 
   if (error) {
     if (error.code === "23505") {
-      const msg = "Ya hay un recibo de este servicio para ese mes. Búscalo en la tabla y edítalo.";
-      return { error: msg, fieldErrors: { mes: msg } };
+      const msg =
+        "Ya hay un recibo de este servicio en ese mes con el mismo valor y fecha de corte. Si es otro recibo, revisa el valor; si es el mismo, búscalo en la tabla y edítalo.";
+      return { error: msg, fieldErrors: { valor: msg } };
     }
     return { error: mensajeDeError("guardar recibo", error) };
   }
