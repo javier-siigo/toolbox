@@ -5,7 +5,7 @@ export const TOUR_COMISIONES: TourStep[] = [
   {
     title: "Cierre mensual de comisiones",
     description:
-      "Las comisiones de cada mes se llevan al gasto al mismo ritmo en que se reconoce el ingreso de las facturas F93 y F94 de ese mes. Solo tienes que traer tres datos; el resultado se calcula solo.",
+      "Las comisiones de cada mes se llevan al gasto en el mismo porcentaje en que se reconoce el ingreso de sus facturas F93 y F94. El cierre tiene cuatro pasos.",
   },
   {
     target: "periodo",
@@ -15,45 +15,38 @@ export const TOUR_COMISIONES: TourStep[] = [
     side: "bottom",
   },
   {
-    target: "dato-comisiones",
-    title: "1. Comisiones del mes",
+    target: "paso-1",
+    title: "1. Cargar información",
     description:
-      "El valor de cada concepto de comisión con su cuenta de gasto. Si el mes está vacío, puedes copiar el mes anterior y ajustarlo.",
+      "Adjunta el informe diferido del mes (o arrástralo a cualquier parte de la página). Se lee en tu navegador, aunque tenga cientos de miles de filas.",
     side: "bottom",
   },
   {
-    target: "dato-facturacion",
-    title: "2. Facturación F93/F94",
+    target: "paso-2",
+    title: "2. Procesar datos",
     description:
-      "Las facturas y notas crédito F93/F94 emitidas en el mes según NetSuite. Pasa el mouse por los términos subrayados para ver qué significan.",
+      "Se filtran las líneas F93/F94, se calcula la facturación neta (facturas − notas crédito) y el % de ingreso reconocido de cada mes de facturas.",
     side: "bottom",
   },
   {
-    target: "dato-informe",
-    title: "3. Informe diferido",
+    target: "paso-3",
+    title: "3. Calcular comisiones",
     description:
-      "Arrastra el Excel mensual a cualquier parte de la página o súbelo desde aquí. Se lee en tu navegador.",
+      "Ingresa las comisiones por concepto contable. Cada cohorte lleva al gasto su comisión por el % de ingreso reconocido; el resto queda como saldo pendiente.",
     side: "bottom",
   },
   {
-    target: "resultado",
-    title: "Resultado del mes",
+    target: "paso-4",
+    title: "4. Revisar resultados",
     description:
-      "El gasto del mes en una cifra. \"¿Por qué este número?\" muestra la cuenta. A la derecha, lo que hay que revisar: cada punto trae un botón que te lleva a resolverlo.",
-    side: "top",
-  },
-  {
-    target: "detalle",
-    title: "Ver detalle",
-    description:
-      "El cálculo por cohorte, los asientos para NetSuite con su botón Copiar, todos los controles y los comprobantes del informe.",
-    side: "top",
+      "El gasto del mes, las alertas, el avance acumulado de ingreso frente a comisiones y el mes donde empezó cualquier diferencia. Desde aquí guardas el cierre y descargas el Excel.",
+    side: "bottom",
   },
   {
     target: "seguimiento",
     title: "Seguimiento",
     description:
-      "La matriz histórica por cohorte y los cierres guardados. Desde ahí abres cualquier mes para revisarlo.",
+      "El histórico de cálculos: la matriz por cohorte y los cierres guardados. Desde ahí abres cualquier mes para revisarlo.",
     side: "bottom",
   },
 ];

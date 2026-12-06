@@ -1,7 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowRight, ChevronDown, Upload, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  Circle,
+  Download,
+  History,
+  Loader2,
+  Upload,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { ComoUsar } from "@/components/tour/como-usar";
@@ -22,6 +32,7 @@ import {
   aCentavos,
   aPesos,
   calcularCierre,
+  calcularSeguimiento,
   cohortesTerminadas,
   periodoLabel,
   shiftPeriodo,
@@ -40,17 +51,35 @@ import {
   type ValorPeriodo,
 } from "@/lib/comisiones/types";
 
+import { construirAvance } from "./avance";
 import { BasePanel, type BaseMes } from "./base-panel";
 import { ConceptosPanel } from "./conceptos-panel";
 import { DocumentosTable } from "./documentos-table";
-import { DatoTile } from "./dato-tile";
-import { formatCentavos, formatNumber, formatPesos } from "./format";
-import { AyudaDato, Termino } from "./glosario";
+import { formatCentavos, formatCompacto, formatNumber, formatPesos } from "./format";
+import { Termino } from "./glosario";
+import {
+  Bloque,
+  BloqueVacio,
+  PasoSeccion,
+  PasosBand,
+  type EstadoPaso,
+  type NumeroPaso,
+  type PasoInfo,
+} from "./pasos";
 import { PeriodoPicker } from "./periodo-picker";
 import { RevisionPanel, type VistaDetalle } from "./revision-panel";
 import { InformePanel } from "./informe-panel";
 import { ResultadoCard } from "./resultado-card";
 import { SeguimientoTab } from "./seguimiento-tab";
+import {
+  AvanceResumen,
+  AvanceTable,
+  DistribucionTable,
+  EjemploCalculo,
+  FiltroFacturacion,
+  IngresoCohortesTable,
+  LecturaResumen,
+} from "./tablas-paso";
 import { construirTareas, type DatoMes, type DestinoTarea } from "./tareas";
 import { TOUR_COMISIONES } from "./tour";
 import { useInformeDiferido } from "./use-informe-diferido";
@@ -451,59 +480,147 @@ export function CalculoComisionesPageClient({
     }
   };
 
-  // --- Datos del mes ------------------------------------------------------
+  // --- Pasos --------------------------------------------------------------
 
   const mes = periodoLabel(periodo).toLowerCase();
   const netoMes = baseMes.F94.facturas - baseMes.F94.notasCredito + baseMes.F93.facturas - baseMes.F93.notasCredito;
   const leyendo = lectura.estado === "leyendo";
-  const listo: Record<DatoMes, boolean> = {
-    comisiones: pool !== 0,
-    facturacion: netoMes > 0,
-    informe: !!archivo || tieneRegistro,
-  };
-  const faltante = DATOS.find((d) => !listo[d]) ?? null;
-  const listos = DATOS.filter((d) => listo[d]).length;
+  const tieneIngreso = !!archivo || tieneRegistro;
+  const sinCuenta = conceptos.filter((c) => !c.cuenta && (valoresPeriodo.get(c.id) ?? 0) !== 0).length;
+  const tareas = useMemo(() => (cierre ? construirTareas(controles, cierre) : []), [controles, cierre]);
+  const errores = tareas.filter((t) => t.estado === "error").length;
+  const cerrado = !!guardado && !sinGuardar;
 
-  // El editor abierto. Al cambiar de mes se abre el primer dato que falta; después
-  // manda lo que elija el usuario (no salta a otro dato mientras se escribe).
-  const [eleccion, setEleccion] = useState<{ periodo: string; dato: DatoMes | null }>(() => ({
+  const seguimiento = useMemo(() => calcularSeguimiento(datos), [datos]);
+  const avance = useMemo(() => (cierre ? construirAvance(cierre, seguimiento) : []), [cierre, seguimiento]);
+  const problemasAvance = avance.filter(
+    (a) => a.estado === "gasto-de-mas" || a.estado === "gasto-de-menos" || a.estado === "supera-100",
+  ).length;
+
+  const hecho: Record<NumeroPaso, boolean> = {
+    1: tieneIngreso && !leyendo,
+    2: tieneIngreso && netoMes > 0,
+    3: pool !== 0 && sinCuenta === 0,
+    4: cerrado || (!archivo && tieneRegistro && errores === 0),
+  };
+  const actual = ([1, 2, 3, 4] as const).find((n) => !hecho[n]) ?? null;
+  const estadoDe = (n: NumeroPaso): EstadoPaso => (hecho[n] ? "hecho" : n === actual ? "actual" : "pendiente");
+
+  const pasos: PasoInfo[] = [
+    {
+      n: 1,
+      titulo: "Cargar información",
+      funcion: `Elige el periodo y adjunta el informe diferido de ${mes}: trae la facturación, las notas crédito y el ingreso reconocido.`,
+      estado: estadoDe(1),
+      resumen: leyendo
+        ? "Leyendo el informe…"
+        : archivo
+          ? archivo.archivoNombre
+          : tieneRegistro
+            ? "Ingreso ya registrado"
+            : "Falta el informe diferido",
+    },
+    {
+      n: 2,
+      titulo: "Procesar datos",
+      funcion: "Filtra la facturación F93/F94, calcula la facturación neta y el porcentaje de ingreso reconocido en el mes.",
+      estado: estadoDe(2),
+      resumen:
+        netoMes > 0
+          ? `Neta ${formatCompacto(netoMes)}`
+          : tieneIngreso
+            ? "Falta la facturación neta"
+            : "Espera el informe",
+    },
+    {
+      n: 3,
+      titulo: "Calcular comisiones",
+      funcion: "Registra las comisiones por concepto y repártelas al gasto en el mismo porcentaje del ingreso reconocido.",
+      estado: estadoDe(3),
+      resumen:
+        pool === 0
+          ? "Faltan las comisiones del mes"
+          : sinCuenta > 0
+            ? sinCuenta === 1
+              ? "1 concepto sin cuenta"
+              : `${sinCuenta} conceptos sin cuenta`
+            : cierre
+              ? `Gasto ${formatCompacto(cierre.gastoMes / 100)}`
+              : formatCompacto(pool),
+    },
+    {
+      n: 4,
+      titulo: "Revisar resultados",
+      funcion: "Compara los acumulados de ingreso y comisiones, revisa las alertas, guarda el cierre y descarga el Excel.",
+      estado: estadoDe(4),
+      resumen: !cierre
+        ? "Espera los pasos anteriores"
+        : errores > 0
+          ? errores === 1
+            ? "1 punto impide guardar"
+            : `${errores} puntos impiden guardar`
+          : cerrado
+            ? problemasAvance > 0
+              ? `Guardado · ${problemasAvance} con diferencia`
+              : "Cierre guardado"
+            : archivo
+              ? "Listo para guardar"
+              : "Registrado",
+    },
+  ];
+
+  // El paso abierto. Al cambiar de mes se abre el primero que falta; después
+  // manda lo que elija el usuario.
+  const [eleccion, setEleccion] = useState<{ periodo: string; paso: NumeroPaso }>(() => ({
     periodo,
-    dato: faltante,
+    paso: actual ?? 4,
   }));
-  if (eleccion.periodo !== periodo) setEleccion({ periodo, dato: faltante });
-  const abierto = leyendo ? "informe" : eleccion.dato;
-  const abrir = (dato: DatoMes | null) => setEleccion({ periodo, dato });
-  const toggleDato = (dato: DatoMes) => abrir(abierto === dato ? null : dato);
+  if (eleccion.periodo !== periodo) setEleccion({ periodo, paso: actual ?? 4 });
+  // Mientras se lee el informe se muestra su progreso.
+  const activo: NumeroPaso = leyendo ? 1 : eleccion.paso;
+  const irPaso = (n: NumeroPaso) => {
+    setEleccion({ periodo, paso: n });
+    requestAnimationFrame(() =>
+      document.getElementById(`paso-${n}`)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  };
   const cargar = (file: File) => {
-    abrir("informe");
+    setEleccion({ periodo, paso: 1 });
     leer(file);
   };
 
   const [detalleAbierto, setDetalleAbierto] = useState(false);
   const [vista, setVista] = useState<VistaDetalle>("cohortes");
 
-  const irA = (id: string) =>
-    requestAnimationFrame(() =>
-      document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }),
-    );
-
   const onTarea = (destino: DestinoTarea) => {
     if (destino.tipo === "dato") {
-      abrir(destino.dato);
-      irA("datos-mes");
+      irPaso(PASO_DE_DATO[destino.dato]);
     } else if (destino.tipo === "detalle") {
       setVista(destino.vista);
       setDetalleAbierto(true);
-      irA("detalle-mes");
+      setEleccion({ periodo, paso: 4 });
+      requestAnimationFrame(() =>
+        document.getElementById("detalle-mes")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      );
     } else {
       setPeriodo(destino.periodo);
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
 
-  const tareas = useMemo(() => (cierre ? construirTareas(controles, cierre) : []), [controles, cierre]);
-
-  const sinCuenta = conceptos.filter((c) => !c.cuenta && (valoresPeriodo.get(c.id) ?? 0) !== 0).length;
+  const paso = pasos[activo - 1]!;
+  const accionBanda =
+    actual !== null && actual !== activo ? (
+      <Button size="sm" variant="secondary" onClick={() => irPaso(actual)}>
+        Ir al paso {actual}
+        <ArrowRight className="size-3.5" />
+      </Button>
+    ) : actual === null || (actual === 4 && cierre) ? (
+      <Button size="sm" variant="secondary" disabled={!cierre || exportando} onClick={() => void onExportar()}>
+        {exportando ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+        Descargar Excel
+      </Button>
+    ) : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -546,9 +663,9 @@ export function CalculoComisionesPageClient({
               Cálculo de Comisiones
             </h1>
             <p className="max-w-2xl text-pretty text-sm text-muted-foreground">
-              Las comisiones de cada mes se llevan al gasto al mismo ritmo en que se
-              reconoce el ingreso de sus facturas F93 y F94. Trae los tres datos del mes y
-              el resultado se calcula solo.
+              Las comisiones de cada mes se llevan al gasto en el mismo porcentaje en que se
+              reconoce el ingreso de sus facturas F93 y F94. Cuatro pasos: cargar, procesar,
+              calcular y revisar.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 xl:flex-nowrap xl:justify-end">
@@ -568,276 +685,264 @@ export function CalculoComisionesPageClient({
           </div>
         </header>
 
-        <TabsContent value="cierre" className="flex flex-col gap-8 pt-5">
-          <section id="datos-mes" aria-labelledby="datos-titulo" className="flex scroll-mt-20 flex-col gap-3">
-            <div className="flex items-baseline justify-between gap-3">
-              <h2 id="datos-titulo" className="text-sm font-semibold">
-                Lo que necesitas traer de {mes}
-              </h2>
-              <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                {listos} de {DATOS.length} listos
-              </span>
-            </div>
+        <TabsContent value="cierre" className="flex flex-col gap-2 pt-4">
+          <PasosBand pasos={pasos} activo={activo} onSelect={irPaso} accion={accionBanda} />
 
-            <div className="grid gap-3 md:grid-cols-3">
-              <DatoTile
-                id="comisiones"
-                titulo="Comisiones del mes"
-                tipo="gasto"
-                estado={listo.comisiones ? "listo" : "falta"}
-                siguiente={faltante === "comisiones"}
-                valor={pool !== 0 ? formatPesos(pool) : undefined}
-                detalle={
-                  pool === 0
-                    ? `Lo causado en ${mes}, por concepto`
-                    : sinCuenta > 0
-                      ? `${valoresPeriodo.size} conceptos · ${sinCuenta === 1 ? "1 sin cuenta" : `${sinCuenta} sin cuenta`}`
-                      : `${valoresPeriodo.size} conceptos, todos con cuenta`
-                }
-                accion={listo.comisiones ? "Ver o editar" : "Registrar"}
-                abierto={abierto === "comisiones"}
-                onToggle={() => toggleDato("comisiones")}
-              />
-              <DatoTile
-                id="facturacion"
-                titulo={
-                  <>
-                    Facturación <Termino t="f93f94">F93/F94</Termino>
-                  </>
-                }
-                tipo="ingreso"
-                estado={listo.facturacion ? "listo" : "falta"}
-                siguiente={faltante === "facturacion"}
-                valor={netoMes !== 0 ? formatPesos(netoMes) : undefined}
-                detalle={
-                  netoMes !== 0
-                    ? facturacionInforme
-                      ? "Neto, tomado del informe diferido"
-                      : "Neto: facturas menos notas crédito"
-                    : `Se llena al cargar el informe de ${mes}`
-                }
-                accion={listo.facturacion ? "Ver o editar" : "Ingresar"}
-                abierto={abierto === "facturacion"}
-                onToggle={() => toggleDato("facturacion")}
-              />
-              <DatoTile
-                id="informe"
-                titulo={<Termino t="informe">Informe diferido</Termino>}
-                tipo="ingreso"
-                estado={leyendo ? "leyendo" : listo.informe ? "listo" : "falta"}
-                siguiente={faltante === "informe"}
-                valorTexto
-                valor={
-                  archivo ? archivo.archivoNombre : leyendo ? lectura.archivo.name : tieneRegistro ? "Ingreso ya registrado" : undefined
-                }
-                detalle={
-                  archivo
-                    ? `${formatNumber(archivo.documentos.length)} comprobantes F93/F94`
-                    : leyendo
-                      ? "Se lee en tu navegador"
-                      : tieneRegistro
-                        ? guardado
-                          ? "Del cierre guardado"
-                          : "Del Excel de contabilidad"
-                        : "El Excel del mes · o arrástralo a la página"
-                }
-                accion={archivo ? "Ver o cambiar" : tieneRegistro ? "Cargar para recalcular" : "Subir informe"}
-                abierto={abierto === "informe"}
-                onToggle={() => toggleDato("informe")}
-              />
-            </div>
+          {activo === 1 && (
+            <PasoSeccion paso={paso} siguiente={pasos[1]} onIr={irPaso}>
+              <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+                <Bloque
+                  data-tour="informe"
+                  titulo={
+                    <>
+                      <Termino t="informe">Informe diferido</Termino> de {mes}
+                    </>
+                  }
+                  descripcion="Archivo .xlsx de contabilidad. Admite más de 700.000 filas: se lee en tu navegador y no se sube a ningún servidor."
+                >
+                  <InformePanel lectura={lectura} guardado={guardado} onArchivo={cargar} onQuitar={limpiar} />
+                  {archivo && <LecturaResumen archivo={archivo} periodo={periodo} />}
+                </Bloque>
 
-            {abierto && (
-              <div
-                id="dato-editor"
-                className="flex flex-col gap-4 rounded-lg border border-border bg-card p-5 shadow-sm"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <h3 className="text-sm font-semibold">{EDITOR_TITULO[abierto](mes)}</h3>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="-mr-2 -mt-1.5 size-8"
-                    aria-label="Cerrar"
-                    onClick={() => abrir(null)}
-                  >
-                    <X className="size-4" />
-                  </Button>
-                </div>
-
-                {abierto === "comisiones" && (
-                  <>
-                    <AyudaDato
-                      que={
-                        <>
-                          Lo que se causó en comisiones en {mes}, por concepto. No va todo al gasto
-                          de una vez: es la <Termino t="cohorte">cohorte</Termino> del mes y se reparte
-                          a medida que se reconoce el ingreso de sus facturas.
-                        </>
-                      }
-                      donde={
-                        <>
-                          Del soporte de comisiones causadas del mes. Cada concepto necesita su
-                          cuenta de gasto. Si casi no cambió, copia el mes anterior y ajusta.
-                        </>
+                <Bloque
+                  titulo="Lo que necesita el cierre"
+                  descripcion={`Las tres fuentes de ${mes} y dónde se completa cada una.`}
+                >
+                  <ul className="flex flex-col divide-y divide-border">
+                    <Fuente
+                      listo={tieneIngreso}
+                      titulo="Reconocimiento de ingresos"
+                      detalle={
+                        archivo
+                          ? `${formatNumber(archivo.lineasLeidas)} filas leídas`
+                          : tieneRegistro
+                            ? guardado
+                              ? "Del cierre guardado"
+                              : "Del histórico de contabilidad"
+                            : "Del informe diferido, en este paso"
                       }
                     />
-                    <fieldset disabled={soloLectura} className="contents">
-                      <ConceptosPanel
-                        periodo={periodo}
-                        conceptos={conceptos}
-                        valores={valoresPeriodo}
-                        valoresAnterior={valoresAnterior}
-                        pool={pool}
-                        onValor={(id, v) => void onValor(id, v)}
-                        onCrear={onCrear}
-                        onRenombrar={(id, nombre) => void patchConcepto(id, { nombre })}
-                        onCuenta={(id, cuenta) => void patchConcepto(id, { cuenta: cuenta.trim() || null })}
-                        onActivo={(id, activo) => void patchConcepto(id, { activo })}
-                        onCopiarAnterior={() => void onCopiarAnterior()}
-                      />
-                    </fieldset>
-                  </>
-                )}
-
-                {abierto === "facturacion" && (
-                  <>
-                    <AyudaDato
-                      que={
-                        <>
-                          Todo lo facturado en {mes} con prefijo F93 y F94, menos sus notas crédito. Con
-                          este <Termino t="neto">neto</Termino> se calcula qué parte de las comisiones del
-                          mes va al gasto cada mes.
-                        </>
+                    <Fuente
+                      listo={netoMes > 0}
+                      titulo="Facturación y notas crédito"
+                      detalle={
+                        netoMes > 0
+                          ? facturacionInforme
+                            ? "Tomadas del informe"
+                            : "Registradas a mano"
+                          : "Salen del informe; se corrigen en el paso 2"
                       }
-                      donde={
-                        facturacionInforme ? (
-                          <>
-                            Tomado del informe diferido: suma de la columna TOTAL de las facturas y
-                            notas crédito F93/F94 con fecha de {mes}. Puedes corregirlo si NetSuite
-                            dice otra cosa.
-                          </>
-                        ) : (
-                          <>
-                            Se llena solo al cargar el informe diferido del mes. Sin informe, tómalo
-                            de NetSuite: facturas y notas crédito F93 y F94 emitidas en el mes.
-                          </>
-                        )
-                      }
+                      onIr={() => irPaso(2)}
+                      ir="Paso 2"
                     />
-                    <fieldset disabled={soloLectura} className="contents">
-                      <BasePanel base={baseMes} onChange={(p, c, v) => void onBase(p, c, v)} />
-                    </fieldset>
-                  </>
-                )}
-
-                {abierto === "informe" && (
-                  <>
-                    <AyudaDato
-                      que={
-                        <>
-                          El Excel mensual con el ingreso reconocido de cada factura. Dice cuánto
-                          ingreso de cada mes de facturas se reconoció en {mes}.
-                        </>
-                      }
-                      donde={
-                        <>
-                          Llega a inicios del mes siguiente. Pesa mucho: se lee en tu navegador y no
-                          se sube a ningún servidor.
-                        </>
-                      }
+                    <Fuente
+                      listo={pool !== 0}
+                      titulo="Comisiones por concepto"
+                      detalle={pool !== 0 ? formatPesos(pool) : "Se ingresan a mano en el paso 3"}
+                      onIr={() => irPaso(3)}
+                      ir="Paso 3"
                     />
-                    <InformePanel lectura={lectura} guardado={guardado} onArchivo={cargar} onQuitar={limpiar} />
-                  </>
-                )}
-
-                {faltante && faltante !== abierto && listo[abierto] && (
-                  <div className="flex justify-end border-t border-border pt-3">
-                    <Button size="sm" onClick={() => abrir(faltante)}>
-                      Siguiente: {DATO_CORTO[faltante]}
-                      <ArrowRight className="size-3.5" />
-                    </Button>
-                  </div>
-                )}
+                  </ul>
+                </Bloque>
               </div>
-            )}
-          </section>
+            </PasoSeccion>
+          )}
 
-          <section aria-labelledby="resultado-seccion" className="flex flex-col gap-3">
-            <h2 id="resultado-seccion" className="text-sm font-semibold">
-              Resultado de {mes}
-            </h2>
+          {activo === 2 && (
+            <PasoSeccion paso={paso} anterior={pasos[0]} siguiente={pasos[2]} onIr={irPaso}>
+              <div className="grid gap-4 xl:grid-cols-2">
+                <Bloque
+                  titulo={`Facturación neta de ${mes}`}
+                  descripcion={
+                    facturacionInforme
+                      ? "Facturación − notas crédito, tomadas del informe (columna TOTAL con fecha del mes). Corrígelas si NetSuite dice otra cosa."
+                      : "Facturación − notas crédito F93/F94 emitidas en el mes. Se llenan solas al cargar el informe; sin él, tómalas de NetSuite."
+                  }
+                >
+                  <fieldset disabled={soloLectura} className="contents">
+                    <BasePanel base={baseMes} onChange={(p, c, v) => void onBase(p, c, v)} />
+                  </fieldset>
+                </Bloque>
 
-            {cierre ? (
-              <>
-                <ResultadoCard
-                  cierre={cierre}
-                  controles={controles}
-                  tareas={tareas}
-                  fuente={archivo ? "informe" : "registrado"}
-                  guardadoEn={guardado?.createdAt ?? null}
-                  sinGuardar={sinGuardar}
-                  puedeGuardar={!soloLectura && !!archivo}
-                  guardando={guardando}
-                  exportando={exportando}
-                  onGuardar={() => void onGuardar()}
-                  onExportar={() => void onExportar()}
-                  onTarea={onTarea}
-                />
-
-                <div id="detalle-mes" data-tour="detalle" className="scroll-mt-20 rounded-lg border border-border bg-card shadow-sm">
-                  <button
-                    type="button"
-                    aria-expanded={detalleAbierto}
-                    aria-controls="detalle-cuerpo"
-                    onClick={() => setDetalleAbierto((v) => !v)}
-                    className="flex w-full items-center justify-between gap-3 rounded-lg px-5 py-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span className="flex flex-col">
-                      <span className="text-sm font-semibold">Ver detalle</span>
-                      <span className="text-xs text-muted-foreground">
-                        Cálculo por cohorte, {cierre.asientos.length} asientos para NetSuite, controles
-                        {archivo ? " y comprobantes" : ""}
-                      </span>
-                    </span>
-                    <ChevronDown
-                      aria-hidden
-                      className={cn("size-4 shrink-0 text-muted-foreground transition-transform", detalleAbierto && "rotate-180")}
-                    />
-                  </button>
-                  {detalleAbierto && (
-                    <div id="detalle-cuerpo" className="border-t border-border px-5 pb-5 pt-4">
-                      <RevisionPanel
-                        cierre={cierre}
-                        controles={controles}
-                        vista={vista}
-                        onVista={setVista}
-                        comprobantes={
-                          archivo ? <DocumentosTable documentos={archivo.documentos} periodo={periodo} /> : undefined
-                        }
-                      />
-                    </div>
+                <Bloque
+                  titulo="Filtro de facturación"
+                  descripcion="Solo las líneas cuyo DOC ORIGEN empieza por F93 o F94 entran al cálculo; el resto se excluye."
+                >
+                  {archivo ? (
+                    <FiltroFacturacion archivo={archivo} />
+                  ) : (
+                    <BloqueVacio
+                      accion={
+                        <Button size="sm" variant="outline" onClick={() => irPaso(1)}>
+                          Ir a cargar el informe
+                        </Button>
+                      }
+                    >
+                      El detalle del filtro aparece al cargar el informe de {mes}.
+                      {tieneRegistro && " El ingreso del mes ya está registrado, así que el cálculo sigue disponible."}
+                    </BloqueVacio>
                   )}
-                </div>
-              </>
-            ) : (
-              <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border px-5 py-6">
-                <p className="text-sm">
-                  El gasto del mes aparece cuando cargues el informe diferido de {mes}.
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {faltante
-                    ? `Falta: ${DATOS.filter((d) => !listo[d]).map((d) => DATO_CORTO[d]).join(", ")}.`
-                    : "Ya están los datos del mes."}
-                </p>
-                {faltante && (
-                  <Button size="sm" variant="outline" onClick={() => { abrir(faltante); irA("datos-mes"); }}>
-                    Completar {DATO_CORTO[faltante]}
-                  </Button>
-                )}
+                </Bloque>
               </div>
-            )}
-          </section>
+
+              <Bloque
+                tono="ingreso"
+                titulo={`Ingreso reconocido en ${mes}, por cohorte`}
+                descripcion="Cuánto del ingreso de cada mes de facturas se reconoció en el periodo. Ese porcentaje es el que se aplica a las comisiones."
+              >
+                {cierre ? (
+                  <IngresoCohortesTable cierre={cierre} />
+                ) : (
+                  <BloqueVacio>Se calcula al cargar el informe de {mes}.</BloqueVacio>
+                )}
+              </Bloque>
+            </PasoSeccion>
+          )}
+
+          {activo === 3 && (
+            <PasoSeccion paso={paso} anterior={pasos[1]} siguiente={pasos[3]} onIr={irPaso}>
+              <Bloque
+                data-tour="comisiones"
+                titulo={`Comisiones causadas en ${mes}`}
+                descripcion={
+                  <>
+                    Valor por concepto contable, con su cuenta de gasto. Es la{" "}
+                    <Termino t="cohorte">cohorte</Termino> del mes: no va toda al gasto, se reparte a medida
+                    que se reconoce el ingreso. Si casi no cambió, copia el mes anterior y ajusta.
+                  </>
+                }
+              >
+                <fieldset disabled={soloLectura} className="contents">
+                  <ConceptosPanel
+                    periodo={periodo}
+                    conceptos={conceptos}
+                    valores={valoresPeriodo}
+                    valoresAnterior={valoresAnterior}
+                    pool={pool}
+                    onValor={(id, v) => void onValor(id, v)}
+                    onCrear={onCrear}
+                    onRenombrar={(id, nombre) => void patchConcepto(id, { nombre })}
+                    onCuenta={(id, cuenta) => void patchConcepto(id, { cuenta: cuenta.trim() || null })}
+                    onActivo={(id, activo) => void patchConcepto(id, { activo })}
+                    onCopiarAnterior={() => void onCopiarAnterior()}
+                  />
+                </fieldset>
+              </Bloque>
+
+              <Bloque
+                tono="gasto"
+                titulo={`Distribución del gasto de ${mes}`}
+                descripcion="Cada cohorte lleva al gasto su comisión total por el porcentaje de ingreso reconocido en el mes, sin pasar de lo causado. Lo que no se lleva queda como saldo pendiente."
+              >
+                {cierre ? (
+                  <>
+                    <EjemploCalculo cierre={cierre} />
+                    <DistribucionTable cierre={cierre} />
+                  </>
+                ) : (
+                  <BloqueVacio
+                    accion={
+                      <Button size="sm" variant="outline" onClick={() => irPaso(1)}>
+                        Ir a cargar el informe
+                      </Button>
+                    }
+                  >
+                    La distribución necesita el ingreso reconocido de {mes}.
+                  </BloqueVacio>
+                )}
+              </Bloque>
+            </PasoSeccion>
+          )}
+
+          {activo === 4 && (
+            <PasoSeccion
+              paso={paso}
+              anterior={pasos[2]}
+              onIr={irPaso}
+              aside={
+                <Button variant="outline" size="sm" onClick={() => setTab("seguimiento")}>
+                  <History className="size-3.5" />
+                  Histórico de cálculos
+                </Button>
+              }
+            >
+              {cierre ? (
+                <>
+                  <ResultadoCard
+                    cierre={cierre}
+                    controles={controles}
+                    tareas={tareas}
+                    fuente={archivo ? "informe" : "registrado"}
+                    guardadoEn={guardado?.createdAt ?? null}
+                    sinGuardar={sinGuardar}
+                    puedeGuardar={!soloLectura && !!archivo}
+                    guardando={guardando}
+                    exportando={exportando}
+                    onGuardar={() => void onGuardar()}
+                    onExportar={() => void onExportar()}
+                    onTarea={onTarea}
+                  />
+
+                  <Bloque
+                    data-tour="avance"
+                    titulo="Avance acumulado: ingreso frente a comisiones"
+                    descripcion="Por cohorte, el % de ingreso reconocido y el % de comisiones llevado al gasto deben avanzar juntos y no pasar del 100 %. Si se separan, se marca el mes donde empezó la diferencia."
+                  >
+                    <AvanceResumen avance={avance} />
+                    <AvanceTable avance={avance} />
+                  </Bloque>
+
+                  <div id="detalle-mes" data-tour="detalle" className="scroll-mt-40 rounded-lg border border-border bg-card shadow-sm">
+                    <button
+                      type="button"
+                      aria-expanded={detalleAbierto}
+                      aria-controls="detalle-cuerpo"
+                      onClick={() => setDetalleAbierto((v) => !v)}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg px-5 py-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <span className="flex flex-col">
+                        <span className="text-sm font-semibold">Detalle del cálculo</span>
+                        <span className="text-xs text-muted-foreground">
+                          Por cohorte y concepto, {cierre.asientos.length} asientos para NetSuite, controles
+                          {archivo ? " y comprobantes" : ""}
+                        </span>
+                      </span>
+                      <ChevronDown
+                        aria-hidden
+                        className={cn("size-4 shrink-0 text-muted-foreground transition-transform", detalleAbierto && "rotate-180")}
+                      />
+                    </button>
+                    {detalleAbierto && (
+                      <div id="detalle-cuerpo" className="border-t border-border px-5 pb-5 pt-4">
+                        <RevisionPanel
+                          cierre={cierre}
+                          controles={controles}
+                          vista={vista}
+                          onVista={setVista}
+                          comprobantes={
+                            archivo ? <DocumentosTable documentos={archivo.documentos} periodo={periodo} /> : undefined
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <BloqueVacio
+                  accion={
+                    actual !== null && actual < 4 ? (
+                      <Button size="sm" variant="outline" onClick={() => irPaso(actual)}>
+                        Ir al paso {actual}: {pasos[actual - 1]!.titulo.toLowerCase()}
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  Los resultados de {mes} aparecen cuando esté cargado el informe diferido y registradas
+                  las comisiones.
+                </BloqueVacio>
+              )}
+            </PasoSeccion>
+          )}
         </TabsContent>
 
         <TabsContent value="seguimiento" className="pt-4">
@@ -856,16 +961,43 @@ export function CalculoComisionesPageClient({
   );
 }
 
-const DATOS: DatoMes[] = ["comisiones", "facturacion", "informe"];
-
-const DATO_CORTO: Record<DatoMes, string> = {
-  comisiones: "comisiones del mes",
-  facturacion: "facturación F93/F94",
-  informe: "informe diferido",
+const PASO_DE_DATO: Record<DatoMes, NumeroPaso> = {
+  informe: 1,
+  facturacion: 2,
+  comisiones: 3,
 };
 
-const EDITOR_TITULO: Record<DatoMes, (mes: string) => string> = {
-  comisiones: (mes) => `Comisiones causadas en ${mes}`,
-  facturacion: (mes) => `Facturación F93/F94 de ${mes}`,
-  informe: (mes) => `Informe diferido de ${mes}`,
-};
+/** Una fuente del cierre: si ya está y dónde se completa. */
+function Fuente({
+  listo,
+  titulo,
+  detalle,
+  ir,
+  onIr,
+}: {
+  listo: boolean;
+  titulo: string;
+  detalle: string;
+  ir?: string;
+  onIr?: () => void;
+}) {
+  return (
+    <li className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+      {listo ? (
+        <CheckCircle2 aria-label="Lista" className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+      ) : (
+        <Circle aria-label="Falta" className="size-4 shrink-0 text-muted-foreground" />
+      )}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-sm font-medium">{titulo}</span>
+        <span className="truncate text-xs text-muted-foreground">{detalle}</span>
+      </span>
+      {ir && onIr && (
+        <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-xs" onClick={onIr}>
+          {ir}
+          <ArrowRight className="size-3" />
+        </Button>
+      )}
+    </li>
+  );
+}

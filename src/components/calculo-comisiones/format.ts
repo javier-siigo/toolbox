@@ -118,3 +118,14 @@ export function formatIsoDate(iso: string | null): string {
   const d = new Date(`${iso}T00:00:00Z`);
   return Number.isNaN(d.getTime()) ? iso : SHORT_DATE_FORMATTER.format(d);
 }
+
+const MILLONES_FORMATTER = new Intl.NumberFormat("es-CO", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+/** Pesos en millones para espacios cortos: "$ 10.863,0 M". */
+export function formatCompacto(value: number): string {
+  if (Math.abs(value) < 1_000_000) return formatPesos(value);
+  return `$ ${MILLONES_FORMATTER.format(value / 1_000_000)} M`;
+}
