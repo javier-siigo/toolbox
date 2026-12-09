@@ -113,3 +113,36 @@ El resultado incluye `tokens_comunes` y `tokens_extra` para que el usuario pueda
 3. Una coincidencia `parcial` puede ser un falso positivo (homónimos): el campo `es_retirado` es `true` para cualquier nivel, incluida la coincidencia parcial.
 4. El enum `revisar_con_harold` contiene un nombre propio; un cambio de responsable exige migración.
 5. Migración de la tabla, enums y políticas no versionadas en el repo.
+
+## Conciliación anticipos 1330 (provisional)
+
+Página aparte, `/ingresos-egresos/conciliacion-anticipos`, mientras Contabilidad la valida; luego se integrará como pestaña de esta página. Usa el mismo proceso de permisos (`ingresos.gestion-anticipos`, nivel `ver`) y no escribe nada: en `navigation.ts` lleva `compartePermisos` para no salir repetida en el editor de permisos.
+
+Reemplaza la tabla dinámica + BUSCARV manual. El BUSCARV traía la **primera** fila de la plataforma con el mismo nombre, así que un colaborador con varios anticipos abiertos quedaba explicado con uno solo. Aquí la diferencia de cada tercero se descompone en sus **partidas pendientes** y cada una se cruza con su propio registro.
+
+- **Entrada**: el Excel del reporte de NetSuite de la 1330 (se busca la hoja con `TERCERO`, `DEBITO COP` y `CREDITO COP`). Se lee en el navegador. La plataforma son los registros actuales de esta página (incluidos los legalizados); si el archivo trae una hoja con `Colaborador` y `Requerimiento` (el Excel que descarga esta página), se puede elegir usarla.
+- **Llave de cada movimiento**: en *Viáticos / Legalización* con débito, el número del documento (es el *Requerimiento* de la plataforma, p. ej. 18486); si no, el RQ citado en la nota (`RQ 17733`, `REQ 26.785.797`). Un movimiento que cita varios RQ se reparte entre ellos.
+- **Partidas por tercero** (agrupado por la columna TERCERO, como la tabla dinámica): los movimientos con la misma llave se netean. Débito y crédito de igual valor con RQ distinto se cruzan con advertencia (RQ mal digitado). Los movimientos sin llave se cruzan por valor exacto, luego contra partidas con llave del mismo valor y al final en orden de fecha. Un tercero sin diferencia no lista partidas. La suma de las partidas es siempre la diferencia del tercero.
+- **Tercero errado**: partidas de igual valor y signo contrario en dos terceros con la misma llave, nombres compatibles o un tercero en blanco.
+- **Cruce con la plataforma**: por RQ (y nombre compatible), por número de documento (p. ej. diarios 1587830) y, por último, por nombre y valor solo con registros cuyo RQ no exista en NetSuite.
+- **Estados**: *Conciliado*, *Valor distinto*, *Legalizado solo en plataforma* (sigue abierto en NetSuite), *Sin registro en plataforma*, *Crédito sin anticipo*. Además se listan los registros **pendientes en la plataforma sin saldo en NetSuite** (casi siempre ya legalizados en NetSuite, con el documento que los legalizó).
+- **Excel**: Resumen, Partidas pendientes (una fila por partida con Falta y observaciones), Terceros con diferencia y Solo en plataforma.
+
+Archivos: `src/lib/anticipos/conciliacion/{conciliar,leer,excel}.ts`, `src/components/anticipos/conciliacion/conciliacion-page.tsx`.
+
+### Validación con el archivo de Paola (07/12/2026)
+
+*Conciliación Anticipos Trabajadores 1330 - 07-12-2026.xlsx*: 6.006 movimientos, 1.440 terceros, diferencia $287.578.450. La página la explica con 22 partidas que suman exactamente ese valor, y coincide con las anotaciones manuales:
+
+| Caso | Manual | Página |
+|---|---|---|
+| Castro Díaz María Paz | 18485 (840.000) y 18475 (2.140.000) | Igual, las dos conciliadas |
+| García Ramos Johan Camilo | 18760 por 840.000 | 18760 (420.000, conciliado) **y** 17206 (420.000), legalizado en la plataforma ("Registrar - tiene mayor valor") pero abierto en NetSuite |
+| Navia Charria | 1587830 y 1650762 | Igual, cruzados por número de diario |
+| Espinosa Toledo / (en blanco) | "falta tercero en el anticipo" | Tercero errado: 17456 quedó sin tercero |
+| Ardila Quiroga / Santa Elena | "cruza con" | Tercero errado por RQ 70.603.281 |
+| López Flórez (con y sin NIT) | "mal el tercero" ±74.000 | Tercero errado, las tres partidas |
+| Tapias Sánchez −200.000 | "diario 1680090 anularlo" | Créditos de más: 1580242 y 1680090 contra un débito de 200.000 |
+| Restrepo Mesa 420.000 | "no cuadra - revisar" | Diario 1833562 es una legalización registrada como débito |
+
+Además salieron 38 registros pendientes en la plataforma que NetSuite ya legalizó (p. ej. 17180, 17179, 17204), para marcarlos como legalizados.

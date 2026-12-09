@@ -19,7 +19,7 @@ export const EMPTY_DRAFT: Draft = { esAdmin: false, procesos: {} };
 /** Áreas con procesos que tienen permisos propios (las que aparecen en el editor). */
 export const AREAS_CON_PERMISOS: Area[] = AREAS.map((a) => ({
   ...a,
-  procesos: a.procesos.filter((p) => p.id),
+  procesos: a.procesos.filter((p) => p.id && !p.compartePermisos),
 })).filter((a) => a.procesos.length > 0);
 
 const NOMBRE_PROCESO = new Map<ProcesoId, string>(

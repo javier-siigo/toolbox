@@ -35,6 +35,8 @@ export type Proceso = {
   soloAdmin?: boolean;
   /** Slug de una rama de `Area.grupos`. Sin grupo, el proceso cuelga directo del área. */
   grupo?: string;
+  /** Reusa el `id` (y los permisos) de otro proceso: no se lista aparte en el editor de permisos. */
+  compartePermisos?: boolean;
 };
 
 /** Rama intermedia de la barra lateral dentro de un área (ej. Países, Procesos). */
@@ -145,6 +147,16 @@ export const AREAS: Area[] = [
         description:
           "Registro y seguimiento de anticipos por colaborador y requerimiento.",
         icon: HandCoins,
+      },
+      {
+        // Provisional: página aparte mientras Contabilidad la valida; luego se integra a Gestión de anticipos.
+        id: PROCESOS.GESTION_ANTICIPOS,
+        compartePermisos: true,
+        slug: "conciliacion-anticipos",
+        label: "Conciliación anticipos 1330",
+        description:
+          "Cruza el reporte de NetSuite de la 1330 con la plataforma y explica cada diferencia con los anticipos pendientes de legalizar.",
+        icon: Scale,
       },
       {
         id: PROCESOS.NOTAS_CREDITO,
