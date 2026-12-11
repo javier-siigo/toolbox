@@ -120,6 +120,25 @@ function mensajeSubidaBloqueada(nombre: string): string {
   return `No se pudo subir "${nombre}": la conexión se cortó antes de llegar al almacenamiento (se intentó 3 veces). Si se repite, tu red (VPN, proxy o antivirus de la empresa) o una extensión del navegador puede estar bloqueando la subida: prueba en otra red o en otro navegador.`;
 }
 
+function mensajeArchivoIlegible(nombre: string): string {
+  return `No se pudo leer "${nombre}": el archivo cambió o está bloqueado desde que lo elegiste (por ejemplo, abierto o guardado en Excel). Ciérralo, quítalo del portal con la X y vuelve a seleccionarlo.`;
+}
+
+/**
+ * Copia el archivo a memoria antes de subirlo. Si se modificó o bloqueó tras elegirlo, el
+ * navegador no puede leerlo y la subida fallaría como error de red; así se detecta con un
+ * mensaje claro, y los reintentos usan la copia aunque el archivo cambie en disco.
+ */
+async function copiarArchivo(file: File): Promise<File> {
+  try {
+    const datos = await file.arrayBuffer();
+    return new File([datos], file.name, { type: file.type, lastModified: file.lastModified });
+  } catch (err) {
+    console.error("[conciliaciones] lectura de archivo", file.name, err);
+    throw new Error(mensajeArchivoIlegible(file.name));
+  }
+}
+
 function asErrorCode(value: string | undefined): ErrorCode {
   return value && value in ERROR_MESSAGES ? (value as ErrorCode) : "internal";
 }
@@ -406,9 +425,10 @@ export function ConciliacionesPageClient({
     signal: AbortSignal,
   ): Promise<UploadResult> {
     const INTENTOS = 3;
+    const copia = { ...args, file: await copiarArchivo(args.file) };
     for (let intento = 1; ; intento++) {
       try {
-        return await uploadOneIntento(args, signal);
+        return await uploadOneIntento(copia, signal);
       } catch (err) {
         if (!esErrorDeRed(err)) throw err;
         if (intento >= INTENTOS) throw new Error(mensajeSubidaBloqueada(args.file.name));
