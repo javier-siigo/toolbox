@@ -1,8 +1,11 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 
+import { serverEnv } from "@/lib/env";
+import { conciliarEnPortal } from "@/lib/conciliaciones/motor";
 import {
   ConciliacionError,
   cleanupStorage,
+  descargarEntradas,
   iniciarConciliacion,
   leerResultado,
   safeUserId,
@@ -23,12 +26,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export const runtime = "nodejs";
-export const maxDuration = 120;
+// Con el motor del portal la conciliación corre en `after()`, dentro de este límite.
+export const maxDuration = 300;
+/** Margen para guardar el estado antes de que Vercel corte la función. */
+const LIMITE_MOTOR_MS = 270_000;
 
 const JOB_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** Inicia la conciliación en n8n y devuelve `202 { jobId }`; el resultado se consulta con GET. */
+/** Inicia la conciliación (portal o n8n) y devuelve `202 { jobId }`; el resultado se consulta con GET. */
 export async function POST(request: Request) {
+  const inicio = Date.now();
   let body: unknown;
   try {
     body = await request.json();
@@ -145,18 +152,12 @@ export async function POST(request: Request) {
 
   try {
     const jobId = crypto.randomUUID();
-    await iniciarConciliacion({
-      userId,
-      jobId,
-      webhookUrl: bancoRow.webhookUrl,
-      pais,
-      banco,
-      bancoNombre: bancoNombre as string,
-      // El periodo se resuelve aquí (no lo manda el navegador) con la fecha del país.
-      periodo: periodoVigente(
-        { periodo: bancoRow.periodo, cierre: bancoRow.periodoCierre },
-        hoyEnPais(pais),
-      ),
+    // El periodo se resuelve aquí (no lo manda el navegador) con la fecha del país.
+    const periodo = periodoVigente(
+      { periodo: bancoRow.periodo, cierre: bancoRow.periodoCierre },
+      hoyEnPais(pais),
+    );
+    const entradas = {
       principal: {
         storagePath: principalPath,
         originalName: originalNamePrincipal as string,
@@ -169,6 +170,37 @@ export async function POST(request: Request) {
             }
           : undefined,
       domiciliacion: domiciliacionFiles,
+    };
+
+    if (serverEnv().CONCILIACION_MOTOR === "portal") {
+      // Motor provisional del portal: valida y descarga ya (los errores salen en esta
+      // respuesta) y concilia después de responder; el resultado se consulta con GET.
+      const archivos = await descargarEntradas(entradas);
+      void cleanupStorage(pathsToCleanup);
+      after(() =>
+        conciliarEnPortal({
+          userId,
+          jobId,
+          pais,
+          banco,
+          bancoNombre: bancoNombre as string,
+          periodo,
+          ...archivos,
+          limite: inicio + LIMITE_MOTOR_MS,
+        }),
+      );
+      return NextResponse.json({ jobId }, { status: 202, headers: { "Cache-Control": "no-store" } });
+    }
+
+    await iniciarConciliacion({
+      userId,
+      jobId,
+      webhookUrl: bancoRow.webhookUrl,
+      pais,
+      banco,
+      bancoNombre: bancoNombre as string,
+      periodo,
+      ...entradas,
     });
 
     // n8n ya tiene los archivos: los de entrada se pueden borrar.

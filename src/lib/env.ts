@@ -9,6 +9,13 @@ const serverSchema = z.object({
     .optional()
     .or(z.literal("")),
   N8N_WEBHOOK_SECRET: z.string().optional().or(z.literal("")),
+  // Dónde corre la conciliación bancaria: "portal" (motor local, provisional mientras
+  // n8n Cloud no tenga ejecuciones) o "n8n" (webhook de cada banco).
+  CONCILIACION_MOTOR: z
+    .enum(["portal", "n8n"])
+    .optional()
+    .or(z.literal(""))
+    .transform((v) => v || "portal"),
   N8N_NOTAS_CREDITO_PATH: z
     .string()
     .optional()
@@ -40,6 +47,7 @@ export function serverEnv(): ServerEnv {
   const parsed = serverSchema.safeParse({
     N8N_BASE_URL: process.env.N8N_BASE_URL,
     N8N_WEBHOOK_SECRET: process.env.N8N_WEBHOOK_SECRET,
+    CONCILIACION_MOTOR: process.env.CONCILIACION_MOTOR,
     N8N_NOTAS_CREDITO_PATH: process.env.N8N_NOTAS_CREDITO_PATH,
     SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     NETSUITE_ACCOUNT_ID: process.env.NETSUITE_ACCOUNT_ID,

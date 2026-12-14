@@ -169,6 +169,40 @@ export interface ConciliarArgs {
   jobId: string;
 }
 
+export interface ArchivoDescargado {
+  buffer: Buffer;
+  /** Nombre saneado, el mismo que recibía n8n. */
+  fileName: string;
+  mimeType: string;
+}
+
+/**
+ * Descarga y valida los archivos de entrada (para el motor del portal). Lanza
+ * ConciliacionError con los mismos mensajes que el flujo de n8n.
+ */
+export async function descargarEntradas(
+  args: Pick<ConciliarArgs, "principal" | "previo" | "domiciliacion">,
+): Promise<{ principal: ArchivoDescargado; previo?: ArchivoDescargado; domiciliacion: ArchivoDescargado[] }> {
+  const aBuffer = async ({ file }: DownloadResult): Promise<ArchivoDescargado> => ({
+    buffer: Buffer.from(await file.arrayBuffer()),
+    fileName: file.name,
+    mimeType: file.type || "application/octet-stream",
+  });
+  const principal = await aBuffer(
+    await downloadFromStorage(args.principal.storagePath, args.principal.originalName),
+  );
+  const previo = args.previo
+    ? await aBuffer(await downloadFromStorage(args.previo.storagePath, args.previo.originalName))
+    : undefined;
+  const domiciliacion: ArchivoDescargado[] = [];
+  for (const d of args.domiciliacion ?? []) {
+    domiciliacion.push(
+      await aBuffer(await downloadFromStorage(d.storagePath, d.originalName, validateDomiciliacionMeta)),
+    );
+  }
+  return { principal, previo, domiciliacion };
+}
+
 async function urlSubidaFirmada(path: string): Promise<string> {
   const { data, error } = await createAdminClient().storage.from(BUCKET).createSignedUploadUrl(path);
   if (error || !data) {
